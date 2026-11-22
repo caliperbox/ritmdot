@@ -99,7 +99,7 @@ function preview() {
   if (mode !== 'home' || !sel) return;
   const src = videoSource(sel);
   if (vid.getAttribute('src') !== src) vid.src = src;
-  vid.loop = true; vid.volume = cfg.vol * .55;
+  vid.loop = true; vid.muted = false; vid.volume = cfg.vol * .55;
   vid.onerror = () => {
     if (mode === 'home') {
       const hint = location.protocol === 'file:' ? 'Run the app on a local server; file:// may block video.' : 'Check vids/ and use a browser-supported format.';
@@ -112,7 +112,12 @@ function preview() {
 }
 $('#q').oninput = renderList;
 $('#list').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; +li.dataset.i === si ? play() : pick(+li.dataset.i) };
-function play() { if (!sel || mode !== 'home') return; mode = 'wait'; vid.pause(); wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel) }) }
+function play() { if (!sel || mode !== 'home') return;
+  // Start media in the user's tap gesture so mobile browsers allow audible playback after the count-in.
+  const src = videoSource(sel); if (vid.getAttribute('src') !== src) vid.src = src;
+  vid.muted = false; vid.volume = cfg.vol; vid.play().catch(error => console.error('Could not unlock song audio from play gesture:', error));
+  mode = 'wait'; wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel) })
+}
 function home() { G = null; mode = 'home'; B.className = 'home'; show('home'); preview() }
 
 /* ---------- chart recorder ---------- */
@@ -253,7 +258,7 @@ function setup(s) {
     if (G !== g) return; el.textContent = seq[i]; el.className = ''; void el.offsetWidth; el.className = 'n' + (seq[i] === 'GO' ? ' go' : '');
     P.push({ k: 1, x: W / 2, y: H / 2, l: 0, m: .7, col: seq[i] === 'GO' ? C[0] : '#efe4d0', r: 40, R: Math.min(W, H) * .6, w: 6 }); pulseV = 1;
     if (++i < seq.length) setTimeout(step, 680);
-    else setTimeout(() => { if (G === g) { g.state = 'play'; vid.volume = cfg.vol; vid.play().catch(() => { g.vok = false }) } }, 520);
+    else setTimeout(() => { if (G === g) { g.state = 'play'; vid.muted = false; vid.volume = cfg.vol; vid.play().catch(error => { g.vok = false; console.error('Could not play song video/audio:', error) }) } }, 520);
   };
   setTimeout(step, 450);
 }
@@ -333,7 +338,7 @@ function drawDisc(now) {
 
 function drawGame() {
   const cv = $('#cv'), [w, h, r] = fit(cv), c = cv.getContext('2d'); W = w; H = h; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
-  const s = dt / 1000, lw = Math.min(118, w / 6.5); L = { lw, x0: (w - lw * 4) / 2, ry: Math.max(110, h * .17), D: 0 }; L.D = h - L.ry - 50;
+  const s = dt / 1000, fullWidthLanes = w <= 800 || matchMedia('(pointer: coarse)').matches, lw = fullWidthLanes ? w / 4 : Math.min(118, w / 6.5); L = { lw, x0: fullWidthLanes ? 0 : (w - lw * 4) / 2, ry: Math.max(110, h * .17), D: 0 }; L.D = h - L.ry - 50;
   if (G.state === 'play') {
     if (!(G.vok && vid.readyState < 3)) G.t += dt;
     if (G.vok && vid.currentTime > 0 && !vid.paused) { const d = vid.currentTime * 1000 - G.t; G.t += Math.abs(d) > 90 ? d : d * .08 }
@@ -406,12 +411,31 @@ function togglePause(fromButton = false) {
 }
 $('#resume').onclick = () => togglePause(true); $('#quit').onclick = () => wipe(() => { $('#pause').classList.remove('on'); home() });
 
+/* ---------- full-screen pointer lanes ---------- */
+const touchPointers = new Map();
+$('#game').addEventListener('pointerdown', e => {
+  if (mode !== 'game' || !G || G.state !== 'play') return;
+  e.preventDefault();
+  const rect = $('#game').getBoundingClientRect();
+  const gameX = e.clientX - rect.left;
+  const lane = Math.max(0, Math.min(3, Math.floor((gameX - L.x0) / (L.lw * 4) * 4)));
+  touchPointers.set(e.pointerId, lane);
+  G.hd[lane] = 1; press(lane);
+});
+function releaseTouch(e) {
+  const lane = touchPointers.get(e.pointerId);
+  if (lane === undefined) return;
+  touchPointers.delete(e.pointerId);
+  if (G && ![...touchPointers.values()].includes(lane)) G.hd[lane] = 0;
+}
+addEventListener('pointerup', releaseTouch); addEventListener('pointercancel', releaseTouch);
+
 /* ---------- settings ---------- */
 function drawKeys() { $('#keys').innerHTML = cfg.keys.map((k, i) => `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? 'â€¦' : k.toUpperCase()}</button>`).join('') }
 $('#keys').onclick = e => { const b = e.target.closest('.k'); if (b) { rebind = +b.dataset.i; drawKeys() } };
 $('#openSet').onclick = () => { $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}Ã—`; drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
-$('#vol').oninput = e => { cfg.vol = +e.target.value; vid.volume = cfg.vol * .55 };
+$('#vol').oninput = e => { cfg.vol = +e.target.value; vid.muted = false; vid.volume = cfg.vol * .55 };
 $('#dim').oninput = e => { cfg.dim = +e.target.value; applyCfg() };
 $('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };
 $('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}Ã—` };
