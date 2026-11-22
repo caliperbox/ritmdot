@@ -52,6 +52,20 @@ footer button:hover{color:var(--red)}
 #count{position:absolute;inset:0;display:grid;place-items:center;font:800 28vw/1 var(--d);pointer-events:none;letter-spacing:-.06em}
 #count.n{animation:cnt .68s var(--ez) both}#count.go{color:var(--red)}
 @keyframes cnt{0%{transform:scale(2.2) rotate(-6deg);opacity:0}30%{opacity:1;transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(.8)}}
+#mobilePause{display:none;position:absolute;z-index:10;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));width:44px;height:44px;border:1px solid rgba(239,228,208,.5);border-radius:50%;background:rgba(15,12,11,.72);font:800 18px var(--d);backdrop-filter:blur(8px)}
+#mobilePause:active{background:var(--red);color:var(--ink)}
+#calibration.screen{z-index:30;display:grid;place-items:center;background:rgba(10,8,7,.9);backdrop-filter:blur(14px)}
+.calibrationPanel{width:min(440px,90vw);display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center}
+.calibrationEyebrow{color:var(--red);font-size:11px;letter-spacing:.18em;text-transform:uppercase}
+#calibrationTitle{font:800 clamp(38px,8vw,64px)/.9 var(--d);letter-spacing:-.04em}
+#calibrationPulse{width:clamp(84px,18vw,132px);aspect-ratio:1;border:3px solid var(--bone);border-radius:50%;box-shadow:0 0 32px rgba(239,228,208,.16);transform:scale(.84);opacity:.55}
+#calibrationPulse.beat{animation:calBeat .24s var(--ez)}
+@keyframes calBeat{0%{transform:scale(.84);opacity:.55}35%{transform:scale(1.12);opacity:1;border-color:var(--red);box-shadow:0 0 44px rgba(255,74,28,.55)}100%{transform:scale(.84);opacity:.55}}
+#calibrationMessage{max-width:360px;color:var(--mute);font-size:12px;line-height:1.6}
+#calibrationStart,#calibrationTap,#calibrationBack{font:800 18px var(--d);padding:10px 20px;border:1px solid rgba(239,228,208,.28);border-radius:99px}
+#calibrationStart,#calibrationTap{background:var(--red);border-color:var(--red);color:var(--ink)}
+#calibrationTap{min-width:min(270px,76vw);min-height:64px;touch-action:manipulation}
+#calibrationStart:hover,#calibrationTap:hover,#calibrationBack:hover{transform:scale(1.04)}
 /* overlays */
 .ov{background:rgba(10,8,7,.82);backdrop-filter:blur(16px);display:grid;place-items:center;z-index:20}
 .box{display:flex;flex-direction:column;gap:12px;align-items:flex-start;min-width:300px}
@@ -72,6 +86,10 @@ footer button:hover{color:var(--red)}
 #recordLanes{display:grid;grid-template-columns:repeat(4,minmax(54px,78px));gap:10px}
 .recordLane{height:74px;border:2px solid var(--c);color:var(--bone);font:800 28px var(--d);transition:transform .12s,background .12s}
 .recordLane:active{transform:scale(.92);background:var(--c);color:var(--ink)}
+.recordLane.isHolding{background:var(--c);color:var(--ink);transform:scale(.96);box-shadow:0 0 24px color-mix(in srgb,var(--c) 55%,transparent)}
+#recordedNotes{display:grid;gap:4px;width:min(390px,88vw);max-height:112px;overflow:auto;text-align:left}
+.recordedNote{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;padding:5px 8px;border-left:2px solid var(--red);background:rgba(239,228,208,.05);font-size:11px}
+.recordedNote span:first-child{font-weight:500;color:var(--bone)}.recordedNote span:nth-child(2){color:var(--mute)}.recordedNote b{color:var(--red);font-size:10px}
 .recordActions{display:flex;flex-wrap:wrap;gap:22px}
 #songCode{width:min(720px,88vw);height:min(38vh,300px);resize:vertical;padding:12px;border:1px solid var(--mute);background:rgba(15,12,11,.9);color:var(--bone);font:12px/1.5 var(--m)}
 [hidden]{display:none!important}
@@ -92,18 +110,21 @@ input[type=range]{width:100%;accent-color:var(--red)}
 @keyframes wi{from{clip-path:polygon(0 0,0 0,-30% 100%,-30% 100%)}to{clip-path:polygon(0 0,130% 0,100% 100%,-30% 100%)}}
 @keyframes wo{from{clip-path:polygon(0 0,130% 0,100% 100%,-30% 100%)}to{clip-path:polygon(130% 0,130% 0,100% 100%,100% 100%)}}
 @media(max-width:800px){#home{grid-template-columns:1fr}.right{display:none}}
+@media(pointer:coarse){#mobilePause{display:grid;place-items:center}}
 
 /* keyboard and touch support */
 :focus-visible{outline:2px solid var(--red);outline-offset:4px}
 #list li:focus-visible{outline-offset:-3px}
 #game{touch-action:none;user-select:none;-webkit-user-select:none}
 @media(max-width:800px){
+  #mobilePause{display:grid;place-items:center}
+  #grain{opacity:.05;animation-duration:1.6s}
   .left{padding:4vh 6vw 2vh}
   footer{gap:10px;flex-wrap:wrap;font-size:10px}
   footer span{width:100%;order:3}
   #hl{left:4vw;top:25%}
   #hr{right:4vw;top:3vh}
-  #ttl{left:4vw;bottom:2vh;font-size:10px;max-width:70vw}
+  #ttl{left:4vw;bottom:max(2vh,env(safe-area-inset-bottom));font-size:10px;max-width:70vw}
   .rwrap{gap:4vw}
   .rs{min-width:0;width:62vw}
   .rs h4{font-size:22px}

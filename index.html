@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Ritm</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css"></head>
 <body class="home">
-<video id="vid" playsinline preload="auto"></video>
+<video id="vid" playsinline webkit-playsinline muted preload="auto"></video>
 <div id="grain"></div>
 
 <section id="home" class="screen on">
@@ -20,10 +21,23 @@
 
 <section id="game" class="screen">
   <canvas id="cv"></canvas>
+  <button id="mobilePause" aria-label="Pause game" title="Pause">Ⅱ</button>
   <div id="prog"></div>
   <div id="hl"><div id="jd"></div><div id="cb"></div></div>
   <div id="hr"><div id="sc">0</div><div id="ac">100.0%</div></div>
   <div id="ttl"></div><div id="count"></div>
+</section>
+
+<section id="calibration" class="screen">
+  <div class="calibrationPanel">
+    <p class="calibrationEyebrow">device setup · fixed 100 bpm</p>
+    <h2 id="calibrationTitle">audio calibration</h2>
+    <div id="calibrationPulse" aria-hidden="true"></div>
+    <p id="calibrationMessage" role="status">Listen to four count-in beats, then tap along for eight beats.</p>
+    <button id="calibrationStart">start calibration</button>
+    <button id="calibrationTap" hidden>tap with the beat</button>
+    <button id="calibrationBack">back to settings</button>
+  </div>
 </section>
 
 <section id="pause" class="screen ov"><div class="box"><h2>paused</h2><button id="resume">resume</button><button id="quit">leave song</button></div></section>
@@ -42,15 +56,16 @@
   </div>
   <div class="box wide recordStage" id="recordStage" hidden>
     <h2>play your chart</h2>
-    <p class="recordHint">Press the lane keys in time with the video. Each press becomes a chart note.</p>
+    <p class="recordHint">Tap a lane for a note; hold a lane for a hold note. Keyboard lane keys work too.</p>
     <div id="recordLanes"></div>
     <p id="recordCount">0 notes recorded</p>
+    <div id="recordedNotes" aria-live="polite"></div>
     <p id="recordStatus" class="recordHint" role="status"></p>
     <div class="recordActions"><button id="undoNote">undo last note</button><button id="restartRecord">restart video</button><button id="stopRecord">finish recording</button></div>
   </div>
   <div class="box wide" id="recordExport" hidden>
     <h2>your chart</h2>
-    <p class="recordHint">Paste this at the bottom of songs/verity.js and reload, or save it as a new songs/*.js file and add that script to index.html. Keep the video in vids/ with the same filename.</p>
+    <p class="recordHint">Paste this at the bottom of songs/verity.js and reload, or save it as a new songs/*.js file and add that script to index.html. Keep the video in vids/ with the same filename. Taps export as [beat, lane]; holds add their duration in beats as a third value.</p>
     <textarea id="songCode" spellcheck="false"></textarea>
     <div class="recordActions"><button id="copySong">copy JS</button><button id="playRecorded">play recorded song</button><button id="closeRecorder">close</button></div>
     <p id="copyStatus" class="recordHint" role="status"></p>
@@ -63,6 +78,7 @@
   <p class="lbl">volume</p><input id="vol" type="range" min="0" max="1" step=".05">
   <p class="lbl">video brightness</p><input id="dim" type="range" min="0" max=".8" step=".02">
   <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
+  <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
   <button id="closeSet">done</button>
 </div></section>
@@ -70,6 +86,9 @@
 
 <!-- add one script line per song. each song file lives in /songs, its video in /vids -->
 <script src="songs/verity.js"></script>
-<script src="songs/yourverity.js"></script>>
+<script src="songs/yourverity.js"></script>
+<script src="songs/xcool.js"></script>
+<script src="songs/yarayara.js"></script>
+
 <script src="game.js"></script>
 </body></html>

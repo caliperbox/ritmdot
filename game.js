@@ -1,18 +1,23 @@
 ﻿(() => {
 const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), B = document.body;
-const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], PW = 50, OKW = 115, APP = 1250;
+const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], PW = 80, OKW = 160, APP = 1250;
 const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15 }, JSON.parse(localStorage.ritmCfg || '{}'));
 const best = JSON.parse(localStorage.ritmBest || '{}');
 const save = () => { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) };
 const ease = p => 1 - Math.pow(1 - p, 3), pad = n => String(n).padStart(2, '0');
-let mode = 'home', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0;
+let mode = 'home', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, calibrationRun = null, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0;
 const videoUrls = new Map();
-let W = innerWidth, H = innerHeight, L = {}, fake = location.protocol === 'file:', bins = new Uint8Array(64), pt;
+const HOLD_RECORD_MIN = .18;
+let W = innerWidth, H = innerHeight, L = {}, fake = location.protocol === 'file:', bins = new Uint8Array(64), pt, mediaUnlocked = false;
 const applyCfg = () => B.style.setProperty('--dim', cfg.dim);
 const videoSource = s => videoUrls.get(s.id) || `vids/${s.video}`;
+function mediaClockMs() {
+  return Math.max(0, vid.currentTime * 1000 - audioOutputDelay(ctxA || sfxCtx));
+}
 
 /* ---------- UI sounds (never played during gameplay or recording) ---------- */
 function uiSound(type) {
+  if (mode === 'calibration') return;
   if (mode === 'wait' || mode === 'record' || (mode === 'game' && G && (G.state === 'count' || G.state === 'play'))) return;
   if ((type === 'hover' || type === 'select') && performance.now() - lastUiSfxAt < 55) return;
   if (!sfxCtx) return;
@@ -41,9 +46,32 @@ function uiSound(type) {
     sfxCtx.resume().then(play).catch(error => console.error('Could not resume UI sound audio:', error));
   } else play();
 }
+function soundCue(type) {
+  if (!sfxCtx) return;
+  if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(error => console.error('Could not resume sound effects:', error));
+  const now = sfxCtx.currentTime;
+  if (type === 'hit') {
+    const oscillator = sfxCtx.createOscillator(), gain = sfxCtx.createGain();
+    oscillator.type = 'triangle';
+    oscillator.frequency.setValueAtTime(1050, now); oscillator.frequency.exponentialRampToValueAtTime(260, now + .045);
+    gain.gain.setValueAtTime(.0001, now); gain.gain.exponentialRampToValueAtTime(.18, now + .0015); gain.gain.exponentialRampToValueAtTime(.0001, now + .055);
+    oscillator.connect(gain); gain.connect(sfxCtx.destination); oscillator.start(now); oscillator.stop(now + .06);
+    return;
+  }
+  const notes = [[523.25, .12, .2], [659.25, .12, .2], [783.99, .24, .22], [1046.5, .42, .2]];
+  let at = now;
+  for (const [frequency, duration, level] of notes) {
+    const oscillator = sfxCtx.createOscillator(), gain = sfxCtx.createGain();
+    oscillator.type = 'sine'; oscillator.frequency.setValueAtTime(frequency, at);
+    gain.gain.setValueAtTime(.0001, at); gain.gain.exponentialRampToValueAtTime(level, at + .008); gain.gain.exponentialRampToValueAtTime(.0001, at + duration);
+    oscillator.connect(gain); gain.connect(sfxCtx.destination); oscillator.start(at); oscillator.stop(at + duration + .01);
+    at += duration * .8;
+  }
+}
 
 /* ---------- audio / spectrum (real analyser on a server, synthetic on file://) ---------- */
 function initAudio() {
+  mediaUnlocked = true;
   if (!an && !fake) try {
     ctxA = new AudioContext(); const s = ctxA.createMediaElementSource(vid);
     an = ctxA.createAnalyser(); an.fftSize = 128; an.smoothingTimeConstant = .78; s.connect(an); an.connect(ctxA.destination);
@@ -84,7 +112,7 @@ function wipe(fn) { const w = $('#wipe'); w.className = 'in'; setTimeout(() => {
 function renderList() {
   const q = $('#q').value.trim().toLowerCase();
   view = S.filter(s => (s.title + ' ' + s.artist).toLowerCase().includes(q));
-  $('#list').innerHTML = view.length ? view.map((s, i) => `<li data-i="${i}" tabindex="0"><b>${pad(i + 1)}</b><div><strong>${s.title}</strong><small>${s.artist} Â· ${s.bpm} BPM</small></div><span class="pips">${[0, 1, 2, 3, 4].map(k => `<i class="${k < s.difficulty ? 'on' : ''}"></i>`).join('')}</span></li>`).join('') : '<li class="none">nothing in the crate.</li>';
+  $('#list').innerHTML = view.length ? view.map((s, i) => `<li data-i="${i}" tabindex="0"><b>${pad(i + 1)}</b><div><strong>${s.title}</strong><small>${s.artist} · ${s.bpm} BPM</small></div><span class="pips">${[0, 1, 2, 3, 4].map(k => `<i class="${k < s.difficulty ? 'on' : ''}"></i>`).join('')}</span></li>`).join('') : '<li class="none">nothing in the crate.</li>';
   if (view.length) pick(0); else { sel = null; $('#info').innerHTML = '' }
 }
 function pick(i) {
@@ -92,14 +120,14 @@ function pick(i) {
   [...$('#list').children].forEach((e, j) => e.classList.toggle('sel', j === si));
   $('#list').children[si].scrollIntoView({ block: 'center', behavior: 'smooth' });
   const b = best[sel.id];
-  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} â€” ${sel.bpm} bpm</p><div><button class="go" id="play">play <span>â–¸</span></button>${b ? `<span class="best">best ${b.score.toLocaleString()} Â· ${b.rank}</span>` : ''}</div>`;
+  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} bpm</p><div><button class="go" id="play">play <span>▸</span></button>${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
   $('#play').onclick = play; clearTimeout(pt); pt = setTimeout(preview, 260);
 }
 function preview() {
   if (mode !== 'home' || !sel) return;
   const src = videoSource(sel);
   if (vid.getAttribute('src') !== src) vid.src = src;
-  vid.loop = true; vid.muted = false; vid.volume = cfg.vol * .55;
+  vid.loop = true; vid.muted = !mediaUnlocked; vid.volume = cfg.vol * .55;
   vid.onerror = () => {
     if (mode === 'home') {
       const hint = location.protocol === 'file:' ? 'Run the app on a local server; file:// may block video.' : 'Check vids/ and use a browser-supported format.';
@@ -115,7 +143,7 @@ $('#list').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) 
 function play() { if (!sel || mode !== 'home') return;
   // Start media in the user's tap gesture so mobile browsers allow audible playback after the count-in.
   const src = videoSource(sel); if (vid.getAttribute('src') !== src) vid.src = src;
-  vid.muted = false; vid.volume = cfg.vol; vid.play().catch(error => console.error('Could not unlock song audio from play gesture:', error));
+  vid.muted = true; vid.volume = cfg.vol; vid.play().catch(error => console.error('Could not start song video:', error));
   mode = 'wait'; wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel) })
 }
 function home() { G = null; mode = 'home'; B.className = 'home'; show('home'); preview() }
@@ -138,54 +166,91 @@ $('#startRecord').onclick = () => {
   }
   const url = URL.createObjectURL(file);
   const r = recording = { file, url, bpm, title, artist, chart: [], active: false, started: false };
-  vid.pause(); vid.src = url; vid.loop = false; vid.volume = cfg.vol;
+  vid.pause(); vid.src = url; vid.loop = false; vid.muted = true; vid.volume = cfg.vol;
   vid.onerror = () => {
     if (recording === r) $('#recordStatus').textContent = 'Video could not load. Check its format and browser support.';
     console.error(`Could not load recording video: ${vid.currentSrc}`);
   };
   $('#recordSetup').hidden = true; $('#recordStage').hidden = false; $('#recordExport').hidden = true;
   $('#recordLanes').innerHTML = cfg.keys.map((key, lane) => `<button class="recordLane" data-lane="${lane}" style="--c:${C[lane]}">${key.toUpperCase()}</button>`).join('');
-  $('#recordCount').textContent = '0 notes recorded'; $('#recordStatus').textContent = 'Starting videoâ€¦';
+  $('#recordCount').textContent = '0 notes recorded'; $('#recordStatus').textContent = 'Starting video…';
+  renderRecordedNotes();
   mode = 'record'; B.className = 'game'; show('recorder');
   vid.onended = finishRecording;
   const startPlayback = () => {
     if (recording !== r || r.started) return;
-    r.started = true; vid.currentTime = 0;
+    r.started = true;
     vid.play().then(() => {
       if (recording === r) {
-        r.active = true;
-        $('#recordStatus').textContent = 'Recording â€” play the lane keys in time.';
+        r.active = true; vid.muted = false;
+        $('#recordStatus').textContent = 'Recording — tap a lane, or hold it to record a hold note.';
       }
     }).catch(error => {
       $('#recordStatus').textContent = 'Video could not play. Check the video file and browser support.';
       console.error('Could not play selected recording video:', error);
     });
   };
-  vid.onloadedmetadata = startPlayback;
-  if (vid.readyState >= 1) startPlayback(); else vid.load();
+  // Call play in the file-picker button gesture. Waiting for metadata first is
+  // rejected by iOS Safari's media activation rules.
+  startPlayback();
 };
-function recordNote(lane) {
+function recordNote(lane, durationBeats = 0, startBeat = null) {
   if (!recording || !recording.active) return;
-  const beat = +(vid.currentTime * recording.bpm / 60).toFixed(3);
-  recording.chart.push([beat, lane]);
+  const beat = startBeat === null ? +(mediaClockMs() * recording.bpm / 60000).toFixed(3) : startBeat;
+  const length = +durationBeats.toFixed(3);
+  recording.chart.push(length >= .05 ? [beat, lane, length] : [beat, lane]);
   $('#recordCount').textContent = `${recording.chart.length} note${recording.chart.length === 1 ? '' : 's'} recorded`;
+  renderRecordedNotes();
 }
-$('#recordLanes').onclick = e => {
-  const lane = e.target.closest('[data-lane]');
-  if (lane) recordNote(+lane.dataset.lane);
-};
+function renderRecordedNotes() {
+  if (!recording) return;
+  $('#recordedNotes').innerHTML = recording.chart.slice(-8).reverse().map(([beat, lane, duration]) =>
+    `<div class="recordedNote"><span>${cfg.keys[lane].toUpperCase()}</span><span>beat ${beat.toFixed(2)}</span>${duration ? `<b>HOLD · ${duration.toFixed(2)} beats</b>` : '<b>TAP</b>'}</div>`
+  ).join('') || '<span class="recordHint">Recorded notes will show here.</span>';
+}
+const recordPresses = new Map();
+function showRecordHold(lane, holding) {
+  const button = $(`#recordLanes [data-lane="${lane}"]`);
+  if (!button) return;
+  button.classList.toggle('isHolding', holding);
+  button.textContent = holding ? `HOLD ${cfg.keys[lane].toUpperCase()}` : cfg.keys[lane].toUpperCase();
+}
+$('#recordLanes').addEventListener('pointerdown', e => {
+  const button = e.target.closest('[data-lane]'); if (!button || !recording?.active) return;
+  e.preventDefault(); button.setPointerCapture(e.pointerId);
+  recordPresses.set(e.pointerId, { lane: +button.dataset.lane, at: performance.now(), beat: +(mediaClockMs() * recording.bpm / 60000).toFixed(3) });
+  showRecordHold(+button.dataset.lane, true);
+});
+$('#recordLanes').addEventListener('pointerup', e => {
+  const press = recordPresses.get(e.pointerId); if (!press) return;
+  recordPresses.delete(e.pointerId); const held = (performance.now() - press.at) / 1000;
+  const endBeat = +(mediaClockMs() * recording.bpm / 60000).toFixed(3), durationBeats = Math.max(0, endBeat - press.beat);
+  recordNote(press.lane, held >= HOLD_RECORD_MIN ? durationBeats : 0, press.beat);
+  showRecordHold(press.lane, false);
+  $('#recordStatus').textContent = held >= HOLD_RECORD_MIN
+    ? `Recorded hold · ${durationBeats.toFixed(2)} beats on ${cfg.keys[press.lane].toUpperCase()}.`
+    : `Recorded tap on ${cfg.keys[press.lane].toUpperCase()}.`;
+});
+$('#recordLanes').addEventListener('pointercancel', e => {
+  const press = recordPresses.get(e.pointerId); recordPresses.delete(e.pointerId);
+  if (press) showRecordHold(press.lane, false);
+});
+$('#recordLanes').addEventListener('click', e => {
+  if (e.detail !== 0) return;
+  const button = e.target.closest('[data-lane]'); if (button) recordNote(+button.dataset.lane);
+});
 $('#undoNote').onclick = () => {
   if (recording && recording.chart.length) recording.chart.pop();
-  if (recording) $('#recordCount').textContent = `${recording.chart.length} note${recording.chart.length === 1 ? '' : 's'} recorded`;
+  if (recording) { $('#recordCount').textContent = `${recording.chart.length} note${recording.chart.length === 1 ? '' : 's'} recorded`; renderRecordedNotes() }
 };
 $('#restartRecord').onclick = () => {
   if (!recording) return;
   const r = recording;
   r.active = false; r.started = false; r.chart = [];
-  $('#recordCount').textContent = '0 notes recorded'; $('#recordStatus').textContent = 'Restarting videoâ€¦';
+  $('#recordCount').textContent = '0 notes recorded'; $('#recordStatus').textContent = 'Restarting video…'; renderRecordedNotes();
   vid.currentTime = 0;
   vid.play().then(() => {
-    if (recording === r) { r.active = true; $('#recordStatus').textContent = 'Recording â€” play the lane keys in time.' }
+    if (recording === r) { r.active = true; $('#recordStatus').textContent = 'Recording — tap a lane, or hold it to record a hold note.' }
   }).catch(error => {
     $('#recordStatus').textContent = 'Video could not play. Check the video file and browser support.';
     console.error('Could not restart selected recording video:', error);
@@ -238,13 +303,13 @@ $('#playRecorded').onclick = () => {
 
 /* ---------- game setup ---------- */
 function setup(s) {
-  const notes = s.chart.map(([b, l]) => ({ t: b * 60000 / s.bpm + (s.offset || 0), l, st: 0 })).sort((a, b) => a.t - b.t);
-  const g = G = { s, notes, end: notes[notes.length - 1].t, t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
+  const notes = s.chart.map(n => ({ t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t);
+  const g = G = { s, notes, holds: [null, null, null, null], end: Math.max(...notes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
   P = []; vid.loop = false; vid.onloadedmetadata = () => {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   }; vid.onerror = () => {
     g.vok = false;
-    $('#ttl').textContent = `${s.title} â€” VIDEO ERROR: ${location.protocol === 'file:' ? 'USE LOCAL SERVER' : 'CHECK FORMAT'}`;
+    $('#ttl').textContent = `${s.title} — VIDEO ERROR: ${location.protocol === 'file:' ? 'USE LOCAL SERVER' : 'CHECK FORMAT'}`;
     console.error(`Could not load video: ${vid.currentSrc}`);
   };
   vid.onended = () => { if (G === g && g.state === 'play') finish() };
@@ -252,13 +317,24 @@ function setup(s) {
   if (vid.getAttribute('src') !== src) vid.src = src;
   if (vid.readyState >= 1 && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   vid.pause(); try { vid.currentTime = 0 } catch (e) {}
-  $('#ttl').textContent = `${s.title} â€” ${s.artist}`; $('#cb').textContent = ''; $('#jd').style.opacity = 0; $('#sc').textContent = '0'; $('#ac').textContent = '100.0%';
+  $('#ttl').textContent = `${s.title} — ${s.artist}`; $('#cb').textContent = ''; $('#jd').style.opacity = 0; $('#sc').textContent = '0'; $('#ac').textContent = '100.0%';
   const seq = ['3', '2', '1', 'GO'], el = $('#count'); let i = 0;
   const step = () => {
     if (G !== g) return; el.textContent = seq[i]; el.className = ''; void el.offsetWidth; el.className = 'n' + (seq[i] === 'GO' ? ' go' : '');
     P.push({ k: 1, x: W / 2, y: H / 2, l: 0, m: .7, col: seq[i] === 'GO' ? C[0] : '#efe4d0', r: 40, R: Math.min(W, H) * .6, w: 6 }); pulseV = 1;
     if (++i < seq.length) setTimeout(step, 680);
-    else setTimeout(() => { if (G === g) { g.state = 'play'; vid.muted = false; vid.volume = cfg.vol; vid.play().catch(error => { g.vok = false; console.error('Could not play song video/audio:', error) }) } }, 520);
+    else setTimeout(() => {
+      if (G !== g) return;
+      g.state = 'count'; vid.pause(); vid.muted = true; vid.volume = cfg.vol;
+      try { vid.currentTime = 0 } catch (e) {}
+      vid.play().then(() => {
+        if (G !== g) return;
+        g.state = 'play'; vid.muted = false;
+      }).catch(error => {
+        if (G === g) { g.vok = false; g.state = 'play' }
+        console.error('Could not start song video:', error);
+      });
+    }, 520);
   };
   setTimeout(step, 450);
 }
@@ -271,10 +347,27 @@ function judge(t, col, glow, sub) {
 }
 function bumpCombo(pop) { const e = $('#cb'); e.textContent = G.combo > 1 ? G.combo : ''; if (pop && G.combo > 1) e.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'ease-out' }) }
 function hit(n, e) {
+  soundCue('hit');
+  if (n.dur) { n.st = 1; G.holds[n.l] = n; G.fl[n.l] = 1; pulseV = .45; return }
   const q = Math.abs(e) <= PW ? 2 : 1; n.st = q; G[q === 2 ? 'p' : 'o']++; G.combo++; G.max = Math.max(G.max, G.combo);
   G.score += Math.round((q === 2 ? 300 : 100) * (1 + Math.min(G.combo, 100) / 40)); G.errs.push(e);
   burst(n.l, q); G.fl[n.l] = 1; pulseV = q === 2 ? 1 : .4;
   judge(q === 2 ? 'PERFECT' : 'OK', q === 2 ? '#efe4d0' : 'rgba(239,228,208,.6)', C[n.l], q === 2 ? '' : e < 0 ? 'early' : 'late'); bumpCombo(true);
+}
+function endHold(lane) {
+  if (!G || !G.holds[lane]) return;
+  syncGameClock();
+  const n = G.holds[lane]; G.holds[lane] = null;
+  if (G.t - cfg.off < n.t + n.dur - OKW) { n.st = -1; G.m++; G.combo = 0; G.red = 1; judge('MISS', '#ff4a1c', '#ff4a1c', 'released hold'); bumpCombo(); return }
+  const q = 2; n.st = q; G.p++; G.combo++; G.max = Math.max(G.max, G.combo);
+  G.score += Math.round(360 * (1 + Math.min(G.combo, 100) / 40)); burst(lane, q); G.fl[lane] = 1; pulseV = 1;
+  judge('HOLD', '#efe4d0', C[lane], 'complete'); bumpCombo(true);
+}
+function syncGameClock() {
+  if (G && G.state === 'play' && G.vok && !vid.paused && Number.isFinite(vid.currentTime) && vid.currentTime > 0) {
+    G.t = mediaClockMs();
+  }
+  return G ? G.t : 0;
 }
 function miss(n, y, reason = '') {
   n.st = -1; G.m++; G.combo = 0; G.red = 1; judge('MISS', '#ff4a1c', '#ff4a1c', reason); bumpCombo();
@@ -282,7 +375,7 @@ function miss(n, y, reason = '') {
 }
 function press(l) {
   if (G.state !== 'play') return;
-  G.pr[l] = 1; const tj = G.t - cfg.off;
+  G.pr[l] = 1; const tj = syncGameClock() - cfg.off;
   let nearest = null, nearestDelta = Infinity;
   for (let i = G.ni; i < G.notes.length; i++) {
     const n = G.notes[i], delta = Math.abs(n.t - tj);
@@ -296,7 +389,7 @@ function press(l) {
 
 /* ---------- VFX ---------- */
 function burst(l, q) {
-  const x = lx(l), y = L.ry, col = C[l], n = q === 2 ? 52 : 16, R = L.lw;
+  const x = lx(l), y = L.ry, col = C[l], coarse = matchMedia('(pointer: coarse)').matches, n = Math.round((q === 2 ? 52 : 16) * (coarse ? .62 : 1)), R = L.lw;
   for (let i = 0; i < n; i++) { const a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * (q === 2 ? 1.9 : 1.2), sp = 180 + Math.random() * (q === 2 ? 1000 : 420);
     P.push({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .35 + Math.random() * .55, col: Math.random() < .3 ? '#fff' : col, s: 1 + Math.random() * 3 }) }
   P.push({ k: 1, x, y, l: 0, m: .45, col, r: R * .3, R: R * (q === 2 ? 2.2 : 1.2), w: 7 }, { k: 3, x, y, l: 0, m: .3, col, R: R * (q === 2 ? 2.6 : 1.5) });
@@ -312,7 +405,24 @@ function shp(c, l, x, y, r) {
   else if (l === 2) { c.moveTo(x, y - r * 1.25); c.lineTo(x + r * 1.25, y); c.lineTo(x, y + r * 1.25); c.lineTo(x - r * 1.25, y); c.closePath() }
   else c.roundRect(x - r, y - r, r * 2, r * 2, r * .3);
 }
-function fit(cv) { const r = Math.min(devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight; if (cv.width !== Math.round(w * r)) { cv.width = w * r; cv.height = h * r } return [w, h, r] }
+function fit(cv) {
+  const maxRatio = matchMedia('(pointer: coarse)').matches ? 1.5 : 2, r = Math.min(devicePixelRatio || 1, maxRatio), w = cv.clientWidth, h = cv.clientHeight;
+  const pixelW = Math.round(w * r), pixelH = Math.round(h * r);
+  if (cv.width !== pixelW || cv.height !== pixelH) { cv.width = pixelW; cv.height = pixelH }
+  return [w, h, r];
+}
+
+function drawGameVisualizer(c, w, h) {
+  const count = bins.length, gap = 2, barW = Math.max(1, w / count - gap), maxH = Math.min(58, h * .12);
+  const tint = c.createLinearGradient(0, 0, w, 0);
+  C.forEach((color, i) => tint.addColorStop(i / (C.length - 1), color));
+  c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = .42; c.fillStyle = tint;
+  for (let i = 0; i < count; i++) {
+    const level = bins[i] / 255, barH = 3 + Math.pow(level, .72) * maxH;
+    c.fillRect(i * w / count + gap / 2, h - barH, barW, barH);
+  }
+  c.globalAlpha = .16; c.fillRect(0, h - 2, w, 1); c.restore();
+}
 
 function drawDisc(now) {
   const cv = $('#disc'), [w, h, r] = fit(cv), c = cv.getContext('2d'); c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h); spec(now);
@@ -341,9 +451,11 @@ function drawGame() {
   const s = dt / 1000, fullWidthLanes = w <= 800 || matchMedia('(pointer: coarse)').matches, lw = fullWidthLanes ? w / 4 : Math.min(118, w / 6.5); L = { lw, x0: fullWidthLanes ? 0 : (w - lw * 4) / 2, ry: Math.max(110, h * .17), D: 0 }; L.D = h - L.ry - 50;
   if (G.state === 'play') {
     if (!(G.vok && vid.readyState < 3)) G.t += dt;
-    if (G.vok && vid.currentTime > 0 && !vid.paused) { const d = vid.currentTime * 1000 - G.t; G.t += Math.abs(d) > 90 ? d : d * .08 }
+    if (G.vok && vid.currentTime > 0 && !vid.paused) { const d = mediaClockMs() - G.t; G.t += Math.abs(d) > 90 ? d : d * .08 }
     if (G.t > G.end + 2500) finish();
+    for (let l = 0; l < 4; l++) if (G.holds[l] && G.t - cfg.off >= G.holds[l].t + G.holds[l].dur) endHold(l);
   }
+  spec(G.t); drawGameVisualizer(c, w, h);
   if (G.state !== 'pause') G.intro = Math.min(1, G.intro + s / .9);
   const e = ease(G.intro), tj = G.t - cfg.off, N = G.notes.length, bd = 60000 / G.s.bpm, approach = APP / cfg.speed, pul = Math.pow(1 - (((tj / bd) % 1) + 1) % 1, 3);
   if (G.state === 'play') while (G.ni < N && G.notes[G.ni].t < tj - OKW) { const n = G.notes[G.ni++]; if (!n.st) miss(n, L.ry) }
@@ -359,12 +471,26 @@ function drawGame() {
     if (G.fl[l] > 0) { const x = L.x0 + l * lw, g = c.createLinearGradient(0, L.ry, 0, L.ry + h * .6); g.addColorStop(0, C[l]); g.addColorStop(1, 'rgba(0,0,0,0)'); c.globalAlpha = G.fl[l] * .4 * e; c.fillStyle = g; c.fillRect(x, L.ry, lw, h * .6) } }
   c.globalCompositeOperation = 'source-over';
   const ry = L.ry - (1 - e) * 140, rr = lw * .3;
+  for (let l = 0; l < 4; l++) {
+    const n = G.holds[l]; if (!n) continue;
+    const x = lx(l), tailY = L.ry + Math.max(0, n.t + n.dur - tj) / approach * L.D, holdW = rr * 1.2;
+    c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = .78 * e; c.fillStyle = C[l];
+    c.fillRect(x - holdW / 2, L.ry, holdW, Math.max(0, tailY - L.ry));
+    c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill(); c.restore();
+  }
   for (let l = 0; l < 4; l++) { const sc2 = 1 + pul * .05 + G.pr[l] * .16;
     shp(c, l, lx(l), ry, rr * sc2 * 1.1); c.globalAlpha = e * (.08 + G.pr[l] * .55); c.fillStyle = C[l]; c.fill();
     c.globalAlpha = e * .9; c.strokeStyle = C[l]; c.lineWidth = 3; c.stroke();
     c.globalAlpha = e * (.5 + G.pr[l] * .5); c.fillStyle = G.pr[l] > .3 ? '#0f0c0b' : '#efe4d0'; c.font = '800 20px "Bricolage Grotesque",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(cfg.keys[l].toUpperCase(), lx(l), ry + 1) }
   for (let i = G.ni; i < N; i++) { const n = G.notes[i], dtn = n.t - tj; if (dtn > approach) break; if (n.st) continue;
-    const y = L.ry + dtn / approach * L.D, a = Math.min(1, dtn > approach - 160 ? (approach - dtn) / 160 : 1), x = lx(n.l), col = C[n.l];
+    const y = L.ry + dtn / approach * L.D;
+    const a = Math.min(1, dtn > approach - 160 ? (approach - dtn) / 160 : 1), x = lx(n.l), col = C[n.l];
+    if (n.dur) {
+      const tailY = y + n.dur / approach * L.D;
+      const holdW = rr * 1.2, holdH = Math.max(0, tailY - y);
+      c.globalAlpha = a * e * .72; c.fillStyle = col; c.fillRect(x - holdW / 2, y, holdW, holdH);
+      c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill();
+    }
     c.save(); c.globalAlpha = a * e * .3; const tg = c.createLinearGradient(0, y, 0, y + lw * 1.1); tg.addColorStop(0, col); tg.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = tg; c.fillRect(x - rr * .3, y, rr * .6, lw * 1.1);
     c.globalAlpha = a * e; c.shadowColor = col; c.shadowBlur = 22; shp(c, n.l, x, y, rr); c.fillStyle = col; c.fill(); c.shadowBlur = 0;
     c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.8)'; c.stroke(); shp(c, n.l, x, y, rr * .45); c.fillStyle = 'rgba(15,12,11,.55)'; c.fill(); c.restore() }
@@ -383,6 +509,7 @@ function drawGame() {
 /* ---------- finish / results ---------- */
 function finish() {
   if (G.state === 'end') return; const g = G; g.state = 'end'; g.notes.forEach(n => { if (!n.st) { n.st = -1; g.m++ } });
+  soundCue('finish');
   const f = setInterval(() => { vid.volume = Math.max(0, vid.volume - .05); if (!vid.volume) { vid.pause(); clearInterval(f) } }, 50);
   setTimeout(() => G === g && results(), 900);
 }
@@ -412,33 +539,128 @@ function togglePause(fromButton = false) {
 $('#resume').onclick = () => togglePause(true); $('#quit').onclick = () => wipe(() => { $('#pause').classList.remove('on'); home() });
 
 /* ---------- full-screen pointer lanes ---------- */
-const touchPointers = new Map();
+const touchPointers = new Map(), keyboardLanesDown = new Set();
+function syncLaneHeld(lane) {
+  if (!G) return;
+  const down = keyboardLanesDown.has(lane) || [...touchPointers.values()].includes(lane), wasDown = G.hd[lane] > 0;
+  G.hd[lane] = down ? 1 : 0;
+  if (wasDown && !down) endHold(lane);
+}
+function pointerLane(e) {
+  const rect = $('#game').getBoundingClientRect(), gameX = e.clientX - rect.left;
+  return Math.max(0, Math.min(3, Math.floor((gameX - L.x0) / (L.lw * 4) * 4)));
+}
 $('#game').addEventListener('pointerdown', e => {
   if (mode !== 'game' || !G || G.state !== 'play') return;
   e.preventDefault();
-  const rect = $('#game').getBoundingClientRect();
-  const gameX = e.clientX - rect.left;
-  const lane = Math.max(0, Math.min(3, Math.floor((gameX - L.x0) / (L.lw * 4) * 4)));
+  try { $('#game').setPointerCapture(e.pointerId) } catch (error) {}
+  const lane = pointerLane(e);
   touchPointers.set(e.pointerId, lane);
-  G.hd[lane] = 1; press(lane);
+  syncLaneHeld(lane); press(lane);
+});
+$('#game').addEventListener('pointermove', e => {
+  if (mode !== 'game' || !G || G.state !== 'play' || !touchPointers.has(e.pointerId)) return;
+  e.preventDefault();
+  const from = touchPointers.get(e.pointerId), to = pointerLane(e);
+  if (from === to) return;
+  const step = to > from ? 1 : -1;
+  for (let lane = from + step; ; lane += step) {
+    touchPointers.set(e.pointerId, lane); syncLaneHeld(lane - step); syncLaneHeld(lane); press(lane);
+    if (lane === to) break;
+  }
 });
 function releaseTouch(e) {
   const lane = touchPointers.get(e.pointerId);
   if (lane === undefined) return;
   touchPointers.delete(e.pointerId);
-  if (G && ![...touchPointers.values()].includes(lane)) G.hd[lane] = 0;
+  syncLaneHeld(lane);
 }
 addEventListener('pointerup', releaseTouch); addEventListener('pointercancel', releaseTouch);
 
 /* ---------- settings ---------- */
-function drawKeys() { $('#keys').innerHTML = cfg.keys.map((k, i) => `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? 'â€¦' : k.toUpperCase()}</button>`).join('') }
+function drawKeys() { $('#keys').innerHTML = cfg.keys.map((k, i) => `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? '…' : k.toUpperCase()}</button>`).join('') }
 $('#keys').onclick = e => { const b = e.target.closest('.k'); if (b) { rebind = +b.dataset.i; drawKeys() } };
-$('#openSet').onclick = () => { $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}Ã—`; drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#vol').oninput = e => { cfg.vol = +e.target.value; vid.muted = false; vid.volume = cfg.vol * .55 };
 $('#dim').oninput = e => { cfg.dim = +e.target.value; applyCfg() };
 $('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };
-$('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}Ã—` };
+$('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×` };
+function audioOutputDelay(ctx) { return ctx ? Math.min(300, ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000) : 0 }
+function returnFromCalibration() {
+  if (calibrationRun) stopCalibrationAudio(calibrationRun);
+  calibrationRun = null; G = null; mode = 'home'; B.className = 'home';
+  $('#off').value = cfg.off; $('#offv').textContent = cfg.off;
+  show('home', 'settings'); preview();
+}
+function calibrationClick(at, accent) {
+  const oscillator = sfxCtx.createOscillator(), gain = sfxCtx.createGain();
+  oscillator.type = 'sine'; oscillator.frequency.setValueAtTime(accent ? 1040 : 760, at);
+  gain.gain.setValueAtTime(.0001, at); gain.gain.exponentialRampToValueAtTime(accent ? .22 : .14, at + .002);
+  gain.gain.exponentialRampToValueAtTime(.0001, at + .065);
+  oscillator.connect(gain); gain.connect(sfxCtx.destination); oscillator.start(at); oscillator.stop(at + .07); oscillator.calibrationEnd = at + .07; return oscillator;
+}
+function stopCalibrationAudio(run) {
+  run.nodes.forEach(node => { if (node.calibrationEnd > sfxCtx.currentTime) try { node.stop() } catch (e) {} });
+}
+function finishCalibration(run) {
+  if (calibrationRun !== run || run.finished) return;
+  run.finished = true; calibrationRun = null;
+  const errors = run.errors.slice().sort((a, b) => a - b);
+  $('#calibrationTap').hidden = true; $('#calibrationStart').hidden = false; $('#calibrationStart').textContent = 'calibrate again';
+  if (errors.length < 5) {
+    $('#calibrationMessage').textContent = `Only ${errors.length} clean taps. Try again and tap once on each beat.`;
+    return;
+  }
+  const middle = errors.length >> 1, median = errors.length % 2 ? errors[middle] : (errors[middle - 1] + errors[middle]) / 2;
+  cfg.off = Math.max(-150, Math.min(150, Math.round(median / 5) * 5)); save();
+  $('#off').value = cfg.off; $('#offv').textContent = cfg.off;
+  $('#calibrationTitle').textContent = 'offset saved';
+  $('#calibrationMessage').textContent = `Audio offset set to ${cfg.off > 0 ? '+' : ''}${cfg.off} ms from ${errors.length} taps.`;
+}
+async function startCalibration() {
+  if (!sfxCtx && window.AudioContext) try { sfxCtx = new AudioContext() } catch (e) {}
+  if (!sfxCtx) { $('#calibrationMessage').textContent = 'This browser does not support audio calibration.'; return }
+  try { await sfxCtx.resume() } catch (error) { console.error('Could not start calibration audio:', error) }
+  if (sfxCtx.state !== 'running') { $('#calibrationMessage').textContent = 'Audio is paused by the browser. Tap start calibration again to enable it.'; return }
+  const bpm = 100, interval = 60000 / bpm, countIn = 4, measure = 8, lead = 800;
+  const ctxStart = sfxCtx.currentTime + lead / 1000, perfStart = performance.now() + lead;
+  const audibleDelay = audioOutputDelay(sfxCtx), run = calibrationRun = { bpm, interval, countIn, measure, perfStart, audibleDelay, errors: Array(measure).fill(null), nodes: [], finished: false };
+  G = { s: { bpm }, notes: [], holds: [null, null, null, null], end: Infinity, t: 0, ni: 0, state: 'play', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 1, red: 0, vok: false };
+  mode = 'calibration'; B.className = 'game'; vid.pause();
+  $('#calibrationTitle').textContent = 'audio calibration'; $('#calibrationStart').hidden = true; $('#calibrationTap').hidden = true;
+  $('#calibrationMessage').textContent = 'Listen to four count-in beats, then tap once on each of the next eight.';
+  show('game', 'calibration');
+  const timer = (fn, at) => setTimeout(() => { if (calibrationRun === run) fn() }, Math.max(0, at - performance.now()));
+  for (let i = 0; i < countIn + measure; i++) {
+    const ctxAt = ctxStart + i * interval / 1000, pulseAt = perfStart + i * interval + audibleDelay;
+    run.nodes.push(calibrationClick(ctxAt, i === 0 || i === countIn));
+    timer(() => {
+      const pulse = $('#calibrationPulse'); pulse.classList.remove('beat'); void pulse.offsetWidth; pulse.classList.add('beat');
+      if (i === countIn - 1) { $('#calibrationTap').hidden = false; $('#calibrationMessage').textContent = 'Get ready. Tap once on each of the next eight beats.' }
+      if (i >= countIn) $('#calibrationMessage').textContent = `Tap with the beat · ${run.errors.filter(x => x !== null).length}/${measure}`;
+    }, pulseAt);
+  }
+  timer(() => finishCalibration(run), perfStart + (countIn + measure - 1) * interval + audibleDelay + interval * .52);
+}
+function calibrationTap() {
+  const run = calibrationRun; if (!run || run.finished) return;
+  const first = run.perfStart + run.countIn * run.interval + run.audibleDelay;
+  const index = Math.round((performance.now() - first) / run.interval);
+  if (index < 0 || index >= run.measure || run.errors[index] !== null) return;
+  const error = performance.now() - (first + index * run.interval);
+  if (Math.abs(error) > run.interval * .48) return;
+  run.errors[index] = error;
+  const done = run.errors.filter(x => x !== null).length;
+  $('#calibrationMessage').textContent = `Tap with the beat · ${done}/${run.measure}`;
+  if (done === run.measure) finishCalibration(run);
+}
+$('#calibrateOffset').onclick = startCalibration;
+$('#calibrationStart').onclick = startCalibration;
+$('#calibrationTap').addEventListener('pointerdown', e => { e.preventDefault(); calibrationTap() });
+$('#calibrationBack').onclick = returnFromCalibration;
+$('#mobilePause').addEventListener('pointerdown', e => e.stopPropagation());
+$('#mobilePause').onclick = e => { e.stopPropagation(); togglePause(true) };
 
 /* ---------- directional navigation ---------- */
 const focusables = () => [...document.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), li[data-i]')]
@@ -479,16 +701,32 @@ addEventListener('keydown', e => {
     if (k === 'escape') { closeRecorder(); return }
     if (e.repeat) return;
     const lane = cfg.keys.indexOf(k);
-    if (lane > -1) { e.preventDefault(); recordNote(lane) }
+    if (lane > -1) { e.preventDefault(); recordPresses.set(`key:${lane}`, { lane, at: performance.now(), beat: +(mediaClockMs() * recording.bpm / 60000).toFixed(3) }); showRecordHold(lane, true) }
+  } else if (mode === 'calibration') {
+    if (k === 'escape') { returnFromCalibration(); return }
+    if (e.code === 'Space' && !e.repeat && !$('#calibrationTap').hidden) { e.preventDefault(); calibrationTap() }
   } else if (mode === 'game' && G) {
     if (k === 'escape') return togglePause(); if (e.repeat) return;
-    const i = cfg.keys.indexOf(k); if (i > -1) { e.preventDefault(); G.hd[i] = 1; press(i) }
+    const i = cfg.keys.indexOf(k); if (i > -1) { e.preventDefault(); keyboardLanesDown.add(i); syncLaneHeld(i); press(i) }
   }
 });
-addEventListener('keyup', e => { if (G) { const i = cfg.keys.indexOf(e.key.toLowerCase()); if (i > -1) G.hd[i] = 0 } });
+addEventListener('keyup', e => {
+  const i = cfg.keys.indexOf(e.key.toLowerCase()); if (i < 0) return;
+  if (mode === 'record' && recording) {
+    const press = recordPresses.get(`key:${i}`); recordPresses.delete(`key:${i}`);
+    if (press) {
+      const held = (performance.now() - press.at) / 1000, endBeat = +(mediaClockMs() * recording.bpm / 60000).toFixed(3), durationBeats = Math.max(0, endBeat - press.beat);
+      recordNote(i, held >= HOLD_RECORD_MIN ? durationBeats : 0, press.beat); showRecordHold(i, false);
+      $('#recordStatus').textContent = held >= HOLD_RECORD_MIN
+        ? `Recorded hold · ${durationBeats.toFixed(2)} beats on ${cfg.keys[i].toUpperCase()}.`
+        : `Recorded tap on ${cfg.keys[i].toUpperCase()}.`;
+    }
+  }
+  keyboardLanesDown.delete(i); syncLaneHeld(i);
+});
 
 /* ---------- main loop ---------- */
 let last = performance.now();
-function loop(now) { dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if (mode === 'game' && G) drawGame(); requestAnimationFrame(loop) }
+function loop(now) { dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(); requestAnimationFrame(loop) }
 applyCfg(); renderList(); requestAnimationFrame(loop);
 })();
