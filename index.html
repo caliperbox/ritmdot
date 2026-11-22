@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Ritm</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css"></head>
+<body class="home">
+<video id="vid" playsinline preload="auto"></video>
+<div id="grain"></div>
+
+<section id="home" class="screen on">
+  <div class="left">
+    <h1>RITM<i>.</i></h1>
+    <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
+    <ul id="list"></ul>
+    <footer><button id="openSet">settings</button><button id="createSong">create new song</button><span>↑ ↓ browse &nbsp;·&nbsp; enter play</span></footer>
+  </div>
+  <div class="right"><canvas id="disc"></canvas><div id="info"></div></div>
+</section>
+
+<section id="game" class="screen">
+  <canvas id="cv"></canvas>
+  <div id="prog"></div>
+  <div id="hl"><div id="jd"></div><div id="cb"></div></div>
+  <div id="hr"><div id="sc">0</div><div id="ac">100.0%</div></div>
+  <div id="ttl"></div><div id="count"></div>
+</section>
+
+<section id="pause" class="screen ov"><div class="box"><h2>paused</h2><button id="resume">resume</button><button id="quit">leave song</button></div></section>
+<section id="results" class="screen ov"></section>
+
+<section id="recorder" class="screen ov">
+  <div class="box wide" id="recordSetup">
+    <h2>new song</h2>
+    <label class="lbl" for="songTitle">song title</label><input id="songTitle" class="textInput" value="New song">
+    <label class="lbl" for="songArtist">artist</label><input id="songArtist" class="textInput" value="Unknown artist">
+    <label class="lbl" for="songBpm">BPM</label><input id="songBpm" class="textInput" type="number" min="1" max="400" value="120">
+    <label class="lbl" for="songVideo">video — choose a file from vids/</label><input id="songVideo" type="file" accept="video/*">
+    <p class="recordHint">If you pick it from elsewhere, copy the video into vids/ before using the exported song file. Use a browser-supported video format.</p>
+    <p id="recordError" class="recordError" role="status"></p>
+    <button id="startRecord">start recording</button><button id="cancelRecord">cancel</button>
+  </div>
+  <div class="box wide recordStage" id="recordStage" hidden>
+    <h2>play your chart</h2>
+    <p class="recordHint">Press the lane keys in time with the video. Each press becomes a chart note.</p>
+    <div id="recordLanes"></div>
+    <p id="recordCount">0 notes recorded</p>
+    <p id="recordStatus" class="recordHint" role="status"></p>
+    <div class="recordActions"><button id="undoNote">undo last note</button><button id="restartRecord">restart video</button><button id="stopRecord">finish recording</button></div>
+  </div>
+  <div class="box wide" id="recordExport" hidden>
+    <h2>your chart</h2>
+    <p class="recordHint">Paste this at the bottom of songs/verity.js and reload, or save it as a new songs/*.js file and add that script to index.html. Keep the video in vids/ with the same filename.</p>
+    <textarea id="songCode" spellcheck="false"></textarea>
+    <div class="recordActions"><button id="copySong">copy JS</button><button id="playRecorded">play recorded song</button><button id="closeRecorder">close</button></div>
+    <p id="copyStatus" class="recordHint" role="status"></p>
+  </div>
+</section>
+
+<section id="settings" class="screen ov"><div class="box wide">
+  <h2>settings</h2>
+  <p class="lbl">key binds — click a lane, press a key</p><div id="keys"></div>
+  <p class="lbl">volume</p><input id="vol" type="range" min="0" max="1" step=".05">
+  <p class="lbl">video brightness</p><input id="dim" type="range" min="0" max=".8" step=".02">
+  <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
+  <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="1.75" step=".05">
+  <button id="closeSet">done</button>
+</div></section>
+<div id="wipe"></div>
+
+<!-- add one script line per song. each song file lives in /songs, its video in /vids -->
+<script src="songs/verity.js"></script>
+<script src="songs/yourverity.js"></script>>
+<script src="game.js"></script>
+</body></html>
