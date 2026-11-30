@@ -1,7 +1,8 @@
 ﻿(() => {
 const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), B = document.body;
 const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], PW = 80, OKW = 160, APP = 1250;
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, vars: {} }, JSON.parse(localStorage.ritmCfg || '{}'));
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, otherVar: 'off', vars: {} }, JSON.parse(localStorage.ritmCfg || '{}'));
+if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 const best = JSON.parse(localStorage.ritmBest || '{}');
 const save = () => { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) };
 const ease = p => 1 - Math.pow(1 - p, 3), pad = n => String(n).padStart(2, '0');
@@ -9,6 +10,8 @@ const RITM_PATCHED = true;
 const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4' };
 const cleanText = x => String(x == null ? '' : x).replace(/[<>&"'`\\]/g, '').trim().slice(0, 60);
 const isLink = u => /^https?:\/\//i.test(u);
+const OTHER_VAR_MODES = ['off', 'left', 'right'];
+const otherVarLabel = v => v === 'left' ? 'left side' : v === 'right' ? 'right side' : 'off';
 
 // ---------- variations ----------
 const variants = s => s.variations && s.variations.length ? s.variations : [{ name: 'Main', chart: s.chart }];
@@ -594,8 +597,16 @@ $('#playRecorded').onclick = () => {
 
 /* ---------- game setup ---------- */
 function setup(s, vi = varIdx(s)) {
-  const notes = variants(s)[vi].chart.map(n => ({ t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t);
-  const g = G = { s, vi, notes, holds: [null, null, null, null], end: Math.max(...notes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
+  const vs = variants(s);
+  const parseNotes = chart => chart.map(n => ({ t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t);
+  const notes = parseNotes(vs[vi].chart);
+  let other = null;
+  if (cfg.otherVar !== 'off' && vs.length > 1) {
+    const ovi = (vi + 1) % vs.length;
+    other = { side: cfg.otherVar, vi: ovi, name: vs[ovi].name, notes: parseNotes(vs[ovi].chart), holds: [null, null, null, null], ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], x0: 0 };
+  }
+  const allNotes = other ? notes.concat(other.notes) : notes;
+  const g = G = { s, vi, notes, other, holds: [null, null, null, null], end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
   P = []; vid.loop = false; vid.onloadedmetadata = () => {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   }; vid.onerror = null;
@@ -677,6 +688,14 @@ function burst(l, q) {
   if (q === 2) P.push({ k: 1, x, y, l: 0, m: .8, col: '#fff', r: R * .2, R: R * 3.8, w: 2 }, { k: 2, x, y, l: 0, m: .55, col, R: R * 2.6, rot: Math.random() * 6 }, { k: 3, x, y, l: 0, m: .16, col: '#fff', R: R * 1.1 });
   shake = Math.max(shake, q === 2 ? 9 : 3);
 }
+function autoBurst(x, y, l) {
+  const col = C[l], coarse = matchMedia('(pointer: coarse)').matches, n = coarse ? 10 : 18, R = L.lw;
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.4, sp = 140 + Math.random() * 520;
+    P.push({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .28 + Math.random() * .35, col: Math.random() < .25 ? '#fff' : col, s: 1 + Math.random() * 2.2 });
+  }
+  P.push({ k: 1, x, y, l: 0, m: .36, col, r: R * .26, R: R * 1.6, w: 4 });
+}
 
 /* ---------- drawing helpers ---------- */
 function shp(c, l, x, y, r) {
@@ -727,9 +746,105 @@ function drawDisc(now) {
   c.restore();
 }
 
+function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, pr, fl, e, s, h, tj, approach, pul, isAuto, label }) {
+  const laneX = l => x0 + (l + .5) * lw;
+  const ryIntro = ry - dir * (1 - e) * 140, rr = lw * .3;
+  const noteAlpha = isAuto ? .8 : 1;
+
+  c.globalAlpha = e;
+  c.fillStyle = isAuto ? 'rgba(12,9,8,.46)' : 'rgba(12,9,8,.62)';
+  c.fillRect(x0, 0, lw * 4, h);
+  c.fillStyle = isAuto ? 'rgba(239,228,208,.05)' : 'rgba(239,228,208,.07)';
+  for (let i = 0; i <= 4; i++) c.fillRect(x0 + i * lw - .5, 0, 1, h);
+
+  if (label) {
+    c.save();
+    c.globalAlpha = e * (isAuto ? .45 : .68);
+    c.fillStyle = '#efe4d0';
+    c.font = `${Math.max(10, Math.min(12, lw * .13))}px "DM Mono",monospace`;
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(label, x0 + lw * 2, ryIntro - dir * (rr * 1.65));
+    c.restore();
+  }
+
+  c.globalCompositeOperation = 'lighter';
+  for (let l = 0; l < 4; l++) {
+    pr[l] = Math.max(0, pr[l] - s * 6);
+    fl[l] = Math.max(0, fl[l] - s * 3);
+    if (fl[l] > 0) {
+      const x = x0 + l * lw, g = c.createLinearGradient(0, ry, 0, ry + dir * h * .6);
+      g.addColorStop(0, C[l]); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalAlpha = fl[l] * (isAuto ? .28 : .4) * e;
+      c.fillStyle = g;
+      c.fillRect(x, dir > 0 ? ry : ry - h * .6, lw, h * .6);
+    }
+  }
+
+  c.globalCompositeOperation = 'source-over';
+  for (let l = 0; l < 4; l++) {
+    const n = holds[l]; if (!n) continue;
+    const x = laneX(l), tailY = ry + dir * Math.max(0, n.t + n.dur - tj) / approach * D, holdW = rr * 1.2;
+    c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = .78 * e * noteAlpha; c.fillStyle = C[l];
+    c.fillRect(x - holdW / 2, Math.min(ry, tailY), holdW, Math.abs(tailY - ry));
+    c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill(); c.restore();
+  }
+
+  for (let l = 0; l < 4; l++) {
+    const sc2 = 1 + pul * .05 + pr[l] * .16;
+    shp(c, l, laneX(l), ryIntro, rr * sc2 * 1.1);
+    c.globalAlpha = e * (.08 + pr[l] * .55) * noteAlpha; c.fillStyle = C[l]; c.fill();
+    c.globalAlpha = e * (isAuto ? .68 : .9); c.strokeStyle = C[l]; c.lineWidth = isAuto ? 2.5 : 3; c.stroke();
+    if (isAuto) {
+      shp(c, l, laneX(l), ryIntro, rr * .22);
+      c.globalAlpha = e * (.25 + pr[l] * .45);
+      c.fillStyle = '#efe4d0';
+      c.fill();
+    } else {
+      c.globalAlpha = e * (.5 + pr[l] * .5); c.fillStyle = pr[l] > .3 ? '#0f0c0b' : '#efe4d0';
+      c.font = `${Math.max(14, Math.min(20, lw * .22))}px "Bricolage Grotesque",sans-serif`;
+      c.font = `800 ${Math.max(14, Math.min(20, lw * .22))}px "Bricolage Grotesque",sans-serif`;
+      c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillText(cfg.keys[l].toUpperCase(), laneX(l), ryIntro + 1);
+    }
+  }
+
+  for (let i = ni, len = notes.length; i < len; i++) {
+    const n = notes[i], dtn = n.t - tj; if (dtn > approach) break; if (n.st) continue;
+    const y = ry + dir * dtn / approach * D;
+    const a = Math.min(1, dtn > approach - 160 ? (approach - dtn) / 160 : 1) * noteAlpha, x = laneX(n.l), col = C[n.l];
+    if (n.dur) {
+      const tailY = y + dir * n.dur / approach * D;
+      const holdW = rr * 1.2, holdH = Math.abs(tailY - y);
+      c.globalAlpha = a * e * .72; c.fillStyle = col; c.fillRect(x - holdW / 2, Math.min(y, tailY), holdW, holdH);
+      c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill();
+    }
+    c.save(); c.globalAlpha = a * e * .3; const tg = c.createLinearGradient(0, y, 0, y + dir * lw * 1.1); tg.addColorStop(0, col); tg.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = tg; c.fillRect(x - rr * .3, dir > 0 ? y : y - lw * 1.1, rr * .6, lw * 1.1);
+    c.globalAlpha = a * e; c.shadowColor = col; c.shadowBlur = isAuto ? 14 : 22; shp(c, n.l, x, y, rr); c.fillStyle = col; c.fill(); c.shadowBlur = 0;
+    c.lineWidth = isAuto ? 2.2 : 3; c.strokeStyle = 'rgba(255,255,255,.8)'; c.stroke(); shp(c, n.l, x, y, rr * .45); c.fillStyle = 'rgba(15,12,11,.55)'; c.fill(); c.restore();
+  }
+}
+
 function drawGame() {
   const cv = $('#cv'), [w, h, r] = fit(cv), c = cv.getContext('2d'); W = w; H = h; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
-  const s = dt / 1000, fullWidthLanes = w <= 800 || matchMedia('(pointer: coarse)').matches, lw = fullWidthLanes ? w / 4 : Math.min(118, w / 6.5); L = { lw, x0: fullWidthLanes ? 0 : (w - lw * 4) / 2, ry: cfg.down ? h - Math.max(110, h * .17) : Math.max(110, h * .17), D: 0, dir: cfg.down ? -1 : 1 }; L.D = cfg.down ? L.ry - 50 : h - L.ry - 50;
+  const s = dt / 1000, compact = w <= 800 || matchMedia('(pointer: coarse)').matches;
+  const ry = cfg.down ? h - Math.max(110, h * .17) : Math.max(110, h * .17), dir = cfg.down ? -1 : 1, D = cfg.down ? ry - 50 : h - ry - 50;
+  if (G.other) {
+    const gap = compact ? Math.max(12, w * .03) : Math.max(32, w * .045);
+    const sideMargin = compact ? 0 : Math.min(140, w * .11);
+    const lw = compact ? (w - gap) / 8 : Math.min(96, (w - gap - sideMargin * 2) / 8);
+    const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
+    if (G.other.side === 'left') {
+      G.other.x0 = totalX0;
+      L = { lw, x0: totalX0 + boardW + gap, ry, D, dir };
+    } else {
+      L = { lw, x0: totalX0, ry, D, dir };
+      G.other.x0 = totalX0 + boardW + gap;
+    }
+  } else {
+    const lw = compact ? w / 4 : Math.min(118, w / 6.5);
+    L = { lw, x0: compact ? 0 : (w - lw * 4) / 2, ry, D, dir };
+  }
   if (G.state === 'play') {
     if (!(G.vok && vid.readyState < 3)) G.t += dt;
     if (G.vok && vid.currentTime > 0 && !vid.paused) { const d = mediaClockMs() - G.t; G.t += Math.abs(d) > 90 ? d : d * .08 }
@@ -739,42 +854,47 @@ function drawGame() {
   spec(G.t); drawGameVisualizer(c, w, h);
   if (G.state !== 'pause') G.intro = Math.min(1, G.intro + s / .9);
   const e = ease(G.intro), tj = G.t - cfg.off, N = G.notes.length, bd = 60000 / G.s.bpm, approach = APP / cfg.speed, pul = Math.pow(1 - (((tj / bd) % 1) + 1) % 1, 3);
-  if (G.state === 'play') while (G.ni < N && G.notes[G.ni].t < tj - OKW) { const n = G.notes[G.ni++]; if (!n.st) miss(n, L.ry) }
+  if (G.state === 'play') {
+    while (G.ni < N && G.notes[G.ni].t < tj - OKW) { const n = G.notes[G.ni++]; if (!n.st) miss(n, L.ry) }
+    if (G.other) {
+      const o = G.other;
+      while (o.ni < o.notes.length && o.notes[o.ni].t <= tj) {
+        const n = o.notes[o.ni++];
+        if (n.st) continue;
+        o.pr[n.l] = 1; o.fl[n.l] = .85;
+        if (n.dur > 0) { n.st = 1; o.holds[n.l] = n }
+        else { n.st = 2; autoBurst(o.x0 + (n.l + .5) * L.lw, L.ry, n.l) }
+      }
+      for (let l = 0; l < 4; l++) {
+        const hn = o.holds[l];
+        if (!hn) continue;
+        o.pr[l] = Math.max(o.pr[l], .6); o.fl[l] = Math.max(o.fl[l], .4);
+        if (tj >= hn.t + hn.dur) {
+          hn.st = 2; o.holds[l] = null; o.fl[l] = .85;
+          autoBurst(o.x0 + (l + .5) * L.lw, L.ry, l);
+        }
+      }
+    }
+  }
   pulseV = Math.max(0, pulseV - s * 3.5); B.style.setProperty('--pu', Math.min(1, pul * .5 + pulseV).toFixed(3));
   $('#prog').style.transform = `scaleX(${Math.min(1, G.t / G.end)})`;
   G.ds += (G.score - G.ds) * Math.min(1, s * 10); const sc = Math.round(G.ds).toLocaleString(); if ($('#sc').textContent !== sc) $('#sc').textContent = sc;
   const tot = G.p + G.o + G.m; $('#ac').textContent = (tot ? (G.p + G.o * .5) / tot * 100 : 100).toFixed(1) + '%';
   c.save(); shake *= Math.exp(-s * 14); c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
-  c.globalAlpha = e; c.fillStyle = 'rgba(12,9,8,.62)'; c.fillRect(L.x0, 0, lw * 4, h); c.fillStyle = 'rgba(239,228,208,.07)';
-  for (let i = 0; i <= 4; i++) c.fillRect(L.x0 + i * lw - .5, 0, 1, h);
-  c.globalCompositeOperation = 'lighter';
-  for (let l = 0; l < 4; l++) { G.pr[l] = Math.max(0, G.pr[l] - s * 6); G.fl[l] = Math.max(0, G.fl[l] - s * 3);
-    if (G.fl[l] > 0) { const x = L.x0 + l * lw, g = c.createLinearGradient(0, L.ry, 0, L.ry + L.dir * h * .6); g.addColorStop(0, C[l]); g.addColorStop(1, 'rgba(0,0,0,0)'); c.globalAlpha = G.fl[l] * .4 * e; c.fillStyle = g; c.fillRect(x, L.dir > 0 ? L.ry : L.ry - h * .6, lw, h * .6) } }
-  c.globalCompositeOperation = 'source-over';
-  const ry = L.ry - L.dir * (1 - e) * 140, rr = lw * .3;
-  for (let l = 0; l < 4; l++) {
-    const n = G.holds[l]; if (!n) continue;
-    const x = lx(l), tailY = L.ry + L.dir * Math.max(0, n.t + n.dur - tj) / approach * L.D, holdW = rr * 1.2;
-    c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = .78 * e; c.fillStyle = C[l];
-    c.fillRect(x - holdW / 2, Math.min(L.ry, tailY), holdW, Math.abs(tailY - L.ry));
-    c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill(); c.restore();
+  const vs = variants(G.s);
+  if (G.other) {
+    drawBoard(c, {
+      x0: G.other.x0, lw: L.lw, ry: L.ry, dir: L.dir, D: L.D,
+      notes: G.other.notes, ni: G.other.ni, holds: G.other.holds, pr: G.other.pr, fl: G.other.fl,
+      e, s, h, tj, approach, pul, isAuto: true, label: `AUTO · ${G.other.name.toUpperCase()}`
+    });
   }
-  for (let l = 0; l < 4; l++) { const sc2 = 1 + pul * .05 + G.pr[l] * .16;
-    shp(c, l, lx(l), ry, rr * sc2 * 1.1); c.globalAlpha = e * (.08 + G.pr[l] * .55); c.fillStyle = C[l]; c.fill();
-    c.globalAlpha = e * .9; c.strokeStyle = C[l]; c.lineWidth = 3; c.stroke();
-    c.globalAlpha = e * (.5 + G.pr[l] * .5); c.fillStyle = G.pr[l] > .3 ? '#0f0c0b' : '#efe4d0'; c.font = '800 20px "Bricolage Grotesque",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(cfg.keys[l].toUpperCase(), lx(l), ry + 1) }
-  for (let i = G.ni; i < N; i++) { const n = G.notes[i], dtn = n.t - tj; if (dtn > approach) break; if (n.st) continue;
-    const y = L.ry + L.dir * dtn / approach * L.D;
-    const a = Math.min(1, dtn > approach - 160 ? (approach - dtn) / 160 : 1), x = lx(n.l), col = C[n.l];
-    if (n.dur) {
-      const tailY = y + L.dir * n.dur / approach * L.D;
-      const holdW = rr * 1.2, holdH = Math.abs(tailY - y);
-      c.globalAlpha = a * e * .72; c.fillStyle = col; c.fillRect(x - holdW / 2, Math.min(y, tailY), holdW, holdH);
-      c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill();
-    }
-    c.save(); c.globalAlpha = a * e * .3; const tg = c.createLinearGradient(0, y, 0, y + L.dir * lw * 1.1); tg.addColorStop(0, col); tg.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = tg; c.fillRect(x - rr * .3, L.dir > 0 ? y : y - lw * 1.1, rr * .6, lw * 1.1);
-    c.globalAlpha = a * e; c.shadowColor = col; c.shadowBlur = 22; shp(c, n.l, x, y, rr); c.fillStyle = col; c.fill(); c.shadowBlur = 0;
-    c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.8)'; c.stroke(); shp(c, n.l, x, y, rr * .45); c.fillStyle = 'rgba(15,12,11,.55)'; c.fill(); c.restore() }
+  drawBoard(c, {
+    x0: L.x0, lw: L.lw, ry: L.ry, dir: L.dir, D: L.D,
+    notes: G.notes, ni: G.ni, holds: G.holds, pr: G.pr, fl: G.fl,
+    e, s, h, tj, approach, pul, isAuto: false, label: G.other ? `YOU · ${vs[G.vi].name.toUpperCase()}` : ''
+  });
+  const rr = L.lw * .3;
   c.globalAlpha = 1; c.globalCompositeOperation = 'lighter';
   for (let i = P.length; i--;) { const p = P[i]; if (G.state !== 'pause') p.l += s; const q = p.l / p.m; if (q >= 1) { P.splice(i, 1); continue }
     if (p.k === 0) { if (G.state !== 'pause') { const f = Math.pow(.02, s); p.vx *= f; p.vy = p.vy * f + 520 * s; p.x += p.vx * s; p.y += p.vy * s }
@@ -833,6 +953,10 @@ function pointerLane(e) {
 }
 $('#game').addEventListener('pointerdown', e => {
   if (mode !== 'game' || !G || G.state !== 'play') return;
+  if (G.other) {
+    const gameX = e.clientX - $('#game').getBoundingClientRect().left;
+    if (gameX >= G.other.x0 && gameX <= G.other.x0 + L.lw * 4) return;
+  }
   e.preventDefault();
   try { $('#game').setPointerCapture(e.pointerId) } catch (error) {}
   const lane = pointerLane(e);
@@ -861,9 +985,10 @@ addEventListener('pointerup', releaseTouch); addEventListener('pointercancel', r
 /* ---------- settings ---------- */
 function drawKeys() { $('#keys').innerHTML = cfg.keys.map((k, i) => `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? '…' : k.toUpperCase()}</button>`).join('') }
 $('#keys').onclick = e => { const b = e.target.closest('.k'); if (b) { rebind = +b.dataset.i; drawKeys() } };
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
+$('#otherVar').onclick = () => { cfg.otherVar = OTHER_VAR_MODES[(OTHER_VAR_MODES.indexOf(cfg.otherVar) + 1) % OTHER_VAR_MODES.length]; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); save() };
 $('#vol').oninput = e => { cfg.vol = +e.target.value; vid.muted = false; vid.volume = cfg.vol * .55 };
 $('#dim').oninput = e => { cfg.dim = +e.target.value; applyCfg() };
 $('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };

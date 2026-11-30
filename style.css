@@ -42,6 +42,7 @@ footer button:hover{color:var(--red)}
 /* game hud */
 #cv{position:absolute;inset:0}
 #prog{position:absolute;top:0;left:0;height:3px;width:100%;background:var(--red);transform:scaleX(0);transform-origin:left}
+#hl,#hr{pointer-events:none}
 #hl{position:absolute;left:5vw;top:30%}
 #jd{font:800 clamp(30px,4.4vw,60px)/1 var(--d);letter-spacing:-.03em;font-style:italic;min-height:1em;opacity:0}
 #jd small{display:block;font:400 13px var(--m);letter-spacing:.2em;text-transform:uppercase;opacity:.6;font-style:normal}
