@@ -13,7 +13,10 @@
   <div class="left">
     <div class="topRow">
       <h1>RITM<i>.</i></h1>
-      <button id="mpBadge" hidden></button>
+      <div class="topActions">
+        <button id="mpBadge" hidden></button>
+        <button id="fsBtn" title="Toggle fullscreen (F)">fullscreen</button>
+      </div>
     </div>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
@@ -170,7 +173,9 @@
 
 <section id="settings" class="screen ov"><div class="box wide">
   <h2>settings</h2>
-  <p class="lbl">key binds — click a lane, press a key</p><div id="keys"></div>
+  <p class="lbl">key & midi binds — click a lane, press a key or midi note</p><div id="keys"></div>
+  <p id="midiStatus" class="recordHint"></p>
+  <button id="clearMidi" class="var" hidden>clear midi binds</button>
   <p class="lbl">volume</p><input id="vol" type="range" min="0" max="1" step=".05">
   <p class="lbl">video brightness</p><input id="dim" type="range" min="0" max=".8" step=".02">
   <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
@@ -178,8 +183,10 @@
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
   <p class="lbl">scroll direction</p><button id="scrollDir">upscroll</button>
   <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
+  <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
   <button id="closeSet">done</button>
 </div></section>
+<div id="midiToast" role="status" aria-live="polite" hidden></div>
 <div id="wipe"></div>
 
 <!-- add one script line per song. each song file lives in /songs, its video in /vids -->

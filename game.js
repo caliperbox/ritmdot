@@ -1,8 +1,10 @@
 ﻿(() => {
 const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), B = document.body;
 const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], PW = 80, OKW = 160, APP = 1250;
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, otherVar: 'off', vars: {}, mpName: '' }, JSON.parse(localStorage.ritmCfg || '{}'));
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, otherVar: 'off', vars: {}, mpName: '' }, JSON.parse(localStorage.ritmCfg || '{}'));
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
+if (!Array.isArray(cfg.midi) || cfg.midi.length !== 4) cfg.midi = [null, null, null, null];
+cfg.midi = cfg.midi.map(n => Number.isInteger(n) && n >= 0 && n <= 127 ? n : null);
 const best = JSON.parse(localStorage.ritmBest || '{}');
 const save = () => { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) };
 const ease = p => 1 - Math.pow(1 - p, 3), pad = n => String(n).padStart(2, '0');
@@ -1248,7 +1250,8 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, pr, fl, e, s, h, t
       c.globalAlpha = e * (.5 + pr[l] * .5); c.fillStyle = pr[l] > .3 ? '#0f0c0b' : '#efe4d0';
       c.font = `800 ${Math.max(14, Math.min(20, lw * .22))}px "Bricolage Grotesque",sans-serif`;
       c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText(cfg.keys[l].toUpperCase(), laneX(l), ryIntro + 1);
+      const laneLabel = (lastInputMode === 'midi' && cfg.midi[l] !== null) ? midiNoteName(cfg.midi[l]) : cfg.keys[l].toUpperCase();
+      c.fillText(laneLabel, laneX(l), ryIntro + 1);
     }
   }
 
@@ -1451,10 +1454,11 @@ function togglePause(fromButton = false) {
 $('#resume').onclick = () => togglePause(true); $('#quit').onclick = () => wipe(() => { $('#pause').classList.remove('on'); home() });
 
 /* ---------- full-screen pointer lanes ---------- */
-const touchPointers = new Map(), keyboardLanesDown = new Set();
+const touchPointers = new Map(), keyboardLanesDown = new Set(), midiLanesDown = new Set();
+let lastInputMode = 'key';
 function syncLaneHeld(lane) {
   if (!G) return;
-  const down = keyboardLanesDown.has(lane) || [...touchPointers.values()].includes(lane), wasDown = G.hd[lane] > 0;
+  const down = keyboardLanesDown.has(lane) || midiLanesDown.has(lane) || [...touchPointers.values()].includes(lane), wasDown = G.hd[lane] > 0;
   G.hd[lane] = down ? 1 : 0;
   if (wasDown && !down) {
     if (G.other && G.other.remote) mpSend({ type: 'mp_key', l: lane, down: false });
@@ -1496,10 +1500,182 @@ function releaseTouch(e) {
 }
 addEventListener('pointerup', releaseTouch); addEventListener('pointercancel', releaseTouch);
 
+/* ---------- fullscreen & Web MIDI ---------- */
+const MIDI_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const midiNoteName = n => Number.isInteger(n) && n >= 0 && n <= 127 ? `${MIDI_NOTES[n % 12]}${Math.floor(n / 12) - 1}` : '';
+let midiAccess = null, midiToastTimer = null;
+const connectedMidiInputs = new Map();
+
+function isFullscreen() {
+  return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+function syncFullscreenUI() {
+  const on = isFullscreen();
+  const btn = $('#fsBtn'), setBtn = $('#fsSetBtn');
+  if (btn) { btn.textContent = on ? 'exit fullscreen' : 'fullscreen'; btn.classList.toggle('on', on); }
+  if (setBtn) setBtn.textContent = on ? 'exit fullscreen' : 'enter fullscreen';
+}
+async function toggleFullscreen() {
+  try {
+    if (!isFullscreen()) {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req) await req.call(el);
+    } else {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) await exit.call(document);
+    }
+  } catch (e) {
+    console.error('Fullscreen toggle failed:', e);
+  } finally {
+    syncFullscreenUI();
+  }
+}
+$('#fsBtn').onclick = toggleFullscreen;
+$('#fsSetBtn').onclick = toggleFullscreen;
+document.addEventListener('fullscreenchange', syncFullscreenUI);
+document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
+
+function showMidiToast(names) {
+  const el = $('#midiToast');
+  if (!el || !names.length) return;
+  const label = names.length === 1 ? cleanText(names[0]) || 'MIDI Controller' : `${names.length} MIDI devices`;
+  el.innerHTML = `<b>MIDI DETECTED</b> · ${label} — click to remap lanes`;
+  el.hidden = false;
+  requestAnimationFrame(() => el.classList.add('on'));
+  clearTimeout(midiToastTimer);
+  midiToastTimer = setTimeout(() => {
+    el.classList.remove('on');
+    setTimeout(() => { if (!el.classList.contains('on')) el.hidden = true; }, 320);
+  }, 6000);
+}
+$('#midiToast').onclick = () => {
+  $('#midiToast').classList.remove('on');
+  $('#openSet').click();
+};
+function updateMidiStatus() {
+  const el = $('#midiStatus');
+  if (!el) return;
+  const names = [...connectedMidiInputs.values()];
+  if (!navigator.requestMIDIAccess) {
+    el.textContent = 'Web MIDI is not supported in this browser.';
+  } else if (names.length) {
+    el.textContent = `MIDI connected: ${names.join(', ')}`;
+  } else {
+    el.textContent = 'No MIDI controller connected — plug one in to bind MIDI notes.';
+  }
+}
+function handleMidiNoteOn(note) {
+  lastInputMode = 'midi';
+  if ($('#settings').classList.contains('on') && rebind >= 0) {
+    cfg.midi[rebind] = note;
+    rebind = -1;
+    drawKeys();
+    save();
+    uiSound('confirm');
+    return;
+  }
+  if (mode === 'calibration') {
+    if (!$('#calibrationTap').hidden) calibrationTap();
+    return;
+  }
+  if (mode === 'record' && recording && recording.active) {
+    for (let i = 0; i < 4; i++) {
+      if (cfg.midi[i] === note) {
+        recordPresses.set(`midi:${i}`, { lane: i, at: performance.now(), beat: +(mediaClockMs() * recording.bpm / 60000).toFixed(3) });
+        showRecordHold(i, true);
+      }
+    }
+    return;
+  }
+  if (mode === 'game' && G && G.state === 'play') {
+    for (let i = 0; i < 4; i++) {
+      if (cfg.midi[i] === note && !midiLanesDown.has(i)) {
+        midiLanesDown.add(i);
+        syncLaneHeld(i);
+        press(i);
+      }
+    }
+  }
+}
+function handleMidiNoteOff(note) {
+  if (mode === 'record' && recording) {
+    for (let i = 0; i < 4; i++) {
+      if (cfg.midi[i] !== note) continue;
+      const press = recordPresses.get(`midi:${i}`);
+      recordPresses.delete(`midi:${i}`);
+      if (press) {
+        const held = (performance.now() - press.at) / 1000, endBeat = +(mediaClockMs() * recording.bpm / 60000).toFixed(3), durationBeats = Math.max(0, endBeat - press.beat);
+        recordNote(i, held >= HOLD_RECORD_MIN ? durationBeats : 0, press.beat);
+        showRecordHold(i, false);
+        $('#recordStatus').textContent = held >= HOLD_RECORD_MIN
+          ? `Recorded hold · ${durationBeats.toFixed(2)} beats on ${midiNoteName(note)}.`
+          : `Recorded tap on ${midiNoteName(note)}.`;
+      }
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    if (cfg.midi[i] === note && midiLanesDown.has(i)) {
+      midiLanesDown.delete(i);
+      syncLaneHeld(i);
+    }
+  }
+}
+function onMidiMessage(e) {
+  const data = e.data;
+  if (!data || data.length < 2) return;
+  const status = data[0] & 0xf0, note = data[1], vel = data.length > 2 ? data[2] : 0;
+  if (status === 0x90 && vel > 0) handleMidiNoteOn(note);
+  else if (status === 0x80 || (status === 0x90 && vel === 0)) handleMidiNoteOff(note);
+}
+function syncMidiInputs(notifyNew = false) {
+  if (!midiAccess) return;
+  const fresh = [];
+  const seenIds = new Set();
+  for (const input of midiAccess.inputs.values()) {
+    if (input.state === 'connected') {
+      seenIds.add(input.id);
+      input.onmidimessage = onMidiMessage;
+      if (!connectedMidiInputs.has(input.id)) {
+        const name = cleanText(input.name) || 'MIDI Device';
+        connectedMidiInputs.set(input.id, name);
+        fresh.push(name);
+      }
+    }
+  }
+  for (const id of [...connectedMidiInputs.keys()]) {
+    if (!seenIds.has(id)) connectedMidiInputs.delete(id);
+  }
+  updateMidiStatus();
+  if (notifyNew && fresh.length) {
+    if (cfg.midi.some(n => n !== null)) lastInputMode = 'midi';
+    showMidiToast(fresh);
+  }
+}
+function initMidi() {
+  updateMidiStatus();
+  if (!navigator.requestMIDIAccess) return;
+  navigator.requestMIDIAccess({ sysex: false }).then(access => {
+    midiAccess = access;
+    syncMidiInputs(true);
+    access.onstatechange = () => syncMidiInputs(true);
+  }).catch(() => {
+    updateMidiStatus();
+  });
+}
+
 /* ---------- settings ---------- */
-function drawKeys() { $('#keys').innerHTML = cfg.keys.map((k, i) => `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? '…' : k.toUpperCase()}</button>`).join('') }
+function drawKeys() {
+  $('#keys').innerHTML = cfg.keys.map((k, i) => {
+    const m = cfg.midi[i] !== null ? `<small class="kMidi">${midiNoteName(cfg.midi[i])}</small>` : '';
+    return `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? '…' : `<span>${k.toUpperCase()}</span>${m}`}</button>`;
+  }).join('');
+  const clr = $('#clearMidi');
+  if (clr) clr.hidden = !cfg.midi.some(n => n !== null);
+}
 $('#keys').onclick = e => { const b = e.target.closest('.k'); if (b) { rebind = +b.dataset.i; drawKeys() } };
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; drawKeys(); $('#settings').classList.add('on') };
+$('#clearMidi').onclick = () => { cfg.midi = [null, null, null, null]; lastInputMode = 'key'; save(); drawKeys(); };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
 $('#otherVar').onclick = () => { cfg.otherVar = OTHER_VAR_MODES[(OTHER_VAR_MODES.indexOf(cfg.otherVar) + 1) % OTHER_VAR_MODES.length]; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); save() };
@@ -1603,7 +1779,7 @@ function moveFocus(direction) {
 /* ---------- input ---------- */
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
-  if (rebind >= 0) { e.preventDefault(); uiSound(k === 'escape' ? 'back' : 'confirm'); if (k !== 'escape' && !/^(arrow|enter|tab)/.test(k)) cfg.keys[rebind] = k; rebind = -1; drawKeys(); save(); return }
+  if (rebind >= 0) { e.preventDefault(); uiSound(k === 'escape' ? 'back' : 'confirm'); if (k !== 'escape' && !/^(arrow|enter|tab)/.test(k)) { cfg.keys[rebind] = k; lastInputMode = 'key'; } rebind = -1; drawKeys(); save(); return }
   if (k.startsWith('arrow') && (mode !== 'game' || (G && G.state !== 'play' && G.state !== 'count'))) {
     const direction = k.slice(5), active = document.activeElement;
     if (!(active.matches('input:not([type=range]), textarea') && (direction === 'left' || direction === 'right')) &&
@@ -1618,6 +1794,7 @@ addEventListener('keydown', e => {
     if (k === 'enter' && document.activeElement.matches('#list li[data-i]')) { e.preventDefault(); document.activeElement.click() }
     else if (k === 'enter' && document.activeElement === document.body) { e.preventDefault(); $('#list li[data-i]')?.focus() }
     else if (k === 'v' && !e.target.matches('input, textarea')) { cycleVar() }
+    else if (k === 'f' && !e.target.matches('input, textarea')) { e.preventDefault(); toggleFullscreen() }
     else if (k === '/' && e.target.id !== 'q') { e.preventDefault(); $('#q').focus() } else if (k === 'escape') { uiSound('back'); $('#q').blur() }
   } else if (mode === 'recordSetup' && k === 'escape') {
     uiSound('back'); closeRecorder();
@@ -1631,7 +1808,7 @@ addEventListener('keydown', e => {
     if (e.code === 'Space' && !e.repeat && !$('#calibrationTap').hidden) { e.preventDefault(); calibrationTap() }
   } else if (mode === 'game' && G) {
     if (k === 'escape') return togglePause(); if (e.repeat) return;
-    const i = cfg.keys.indexOf(k); if (i > -1) { e.preventDefault(); keyboardLanesDown.add(i); syncLaneHeld(i); press(i) }
+    const i = cfg.keys.indexOf(k); if (i > -1) { e.preventDefault(); lastInputMode = 'key'; keyboardLanesDown.add(i); syncLaneHeld(i); press(i) }
   }
 });
 addEventListener('keyup', e => {
@@ -1652,5 +1829,5 @@ addEventListener('keyup', e => {
 /* ---------- main loop ---------- */
 let last = performance.now();
 function loop(now) { dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(); requestAnimationFrame(loop) }
-applyCfg(); renderList(); requestAnimationFrame(loop);
+syncFullscreenUI(); initMidi(); applyCfg(); renderList(); requestAnimationFrame(loop);
 })();
