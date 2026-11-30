@@ -396,7 +396,7 @@ function handleMpMessage(msg) {
       G.other.fl[l] = .85;
       G.other.pr[l] = 1;
       if (msg.hold) G.other.holds[l] = n;
-      else autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
+      else if (G.other.lw > 0) autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
     }
   } else if (msg.type === 'mp_hold_end') {
     if (!G || !G.other || !G.other.remote) return;
@@ -406,7 +406,7 @@ function handleMpMessage(msg) {
       hn.st = msg.ok ? 2 : -1;
       if (msg.ok) {
         G.other.fl[l] = .85;
-        autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
+        if (G.other.lw > 0) autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
       }
     }
   } else if (msg.type === 'mp_miss') {
@@ -431,8 +431,36 @@ function renderMpResultsBanner() {
     wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${G.other.name}</span><em>FINISHING…</em></div><div class="mpResultsSub"><span>${Math.round(mp.peerScore).toLocaleString()} pts</span><span>${mp.peerAcc.toFixed(1)}%</span></div>`;
     return;
   }
-  const outcome = G.score > pr.score ? 'VICTORY' : G.score < pr.score ? 'RUNNER-UP' : 'TIE';
-  wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${G.other.name} (${pr.varName || G.other.name})</span><em>${outcome}</em></div><div class="mpResultsSub"><span>Rank ${pr.rank} · ${Math.round(pr.score).toLocaleString()} pts</span><span>${(pr.acc * 100).toFixed(2)}%</span></div>`;
+  const rawMe = mp.myName || (mp.role === 'host' ? 'Host' : 'Guest');
+  const peerName = G.other.name || (mp.role === 'host' ? 'Guest' : 'Host');
+  const myName = rawMe.toLowerCase() === peerName.toLowerCase() ? `${rawMe} (You)` : rawMe;
+  const tot = G.p + G.o + G.m, myAcc = tot ? (G.p + G.o * .5) / tot : 1;
+  const peerAcc = Number.isFinite(pr.acc) ? pr.acc : 1;
+  const peerScore = +pr.score || 0;
+  const peerMisses = pr.m | 0;
+  const outcome = G.score > peerScore ? 'VICTORY' : G.score < peerScore ? 'RUNNER-UP' : 'TIE';
+  const accWinner = Math.abs(myAcc - peerAcc) < 1e-6
+    ? `Tie (${(myAcc * 100).toFixed(2)}%)`
+    : myAcc > peerAcc
+      ? `${myName} (${(myAcc * 100).toFixed(2)}% vs ${(peerAcc * 100).toFixed(2)}%)`
+      : `${peerName} (${(peerAcc * 100).toFixed(2)}% vs ${(myAcc * 100).toFixed(2)}%)`;
+  const scoreWinner = G.score === peerScore
+    ? `Tie (${Math.round(G.score).toLocaleString()})`
+    : G.score > peerScore
+      ? `${myName} (${Math.round(G.score).toLocaleString()} vs ${Math.round(peerScore).toLocaleString()})`
+      : `${peerName} (${Math.round(peerScore).toLocaleString()} vs ${Math.round(G.score).toLocaleString()})`;
+  const missWinner = G.m === peerMisses
+    ? `Tie (${G.m})`
+    : G.m < peerMisses
+      ? `${myName} (${G.m} vs ${peerMisses})`
+      : `${peerName} (${peerMisses} vs ${G.m})`;
+  wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${peerName} (${pr.varName || peerName})</span><em>${outcome}</em></div>`
+    + `<div class="mpResultsSub"><span>Rank ${pr.rank} · ${Math.round(peerScore).toLocaleString()} pts</span><span>${(peerAcc * 100).toFixed(2)}%</span></div>`
+    + `<div class="mpAwards">`
+    + `<div class="mpAwardRow"><span>most accuracy</span><strong>${accWinner}</strong></div>`
+    + `<div class="mpAwardRow"><span>highest score</span><strong>${scoreWinner}</strong></div>`
+    + `<div class="mpAwardRow"><span>least misses</span><strong>${missWinner}</strong></div>`
+    + `</div>`;
 }
 $('#openMp').onclick = openMpModal;
 $('#mpBadge').onclick = openMpModal;
@@ -1244,40 +1272,48 @@ function drawGame() {
   const cv = $('#cv'), [w, h, r] = fit(cv), c = cv.getContext('2d'); W = w; H = h; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
   const s = dt / 1000, compact = w <= 800 || matchMedia('(pointer: coarse)').matches;
   const ry = cfg.down ? h - Math.max(110, h * .17) : Math.max(110, h * .17), dir = cfg.down ? -1 : 1, D = cfg.down ? ry - 50 : h - ry - 50;
+  const singleLw = compact ? w / 4 : Math.min(118, w / 6.5);
+  const singleX0 = compact ? 0 : (w - singleLw * 4) / 2;
   if (G.other && G.other.remote) {
-    // Multiplayer: side-by-side dual board layout
+    // Multiplayer: side-by-side dual board layout only when space is wide enough
     const gap = compact ? Math.max(12, w * .03) : Math.max(32, w * .045);
     const sideMargin = compact ? 0 : Math.min(140, w * .11);
     const lw = compact ? (w - gap) / 8 : Math.min(96, (w - gap - sideMargin * 2) / 8);
-    const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
-    G.other.lw = lw;
-    if (G.other.side === 'left') {
-      G.other.x0 = totalX0;
-      L = { lw, x0: totalX0 + boardW + gap, ry, D, dir };
+    if (lw >= 56 && !(compact && h > w)) {
+      const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
+      G.other.lw = lw;
+      if (G.other.side === 'left') {
+        G.other.x0 = totalX0;
+        L = { lw, x0: totalX0 + boardW + gap, ry, D, dir };
+      } else {
+        L = { lw, x0: totalX0, ry, D, dir };
+        G.other.x0 = totalX0 + boardW + gap;
+      }
     } else {
-      L = { lw, x0: totalX0, ry, D, dir };
-      G.other.x0 = totalX0 + boardW + gap;
+      G.other.lw = 0;
+      L = { lw: singleLw, x0: singleX0, ry, D, dir };
     }
   } else {
     // Single-player: main board always stays dead-center at full size
-    const lw = compact ? w / 4 : Math.min(118, w / 6.5);
-    L = { lw, x0: compact ? 0 : (w - lw * 4) / 2, ry, D, dir };
+    L = { lw: singleLw, x0: singleX0, ry, D, dir };
     if (G.other) {
       // Place other chart variation in the empty right/left space using priority, not hard placement
-      const gap = Math.max(18, lw * .24), edge = Math.max(12, w * .015), minOtherLw = 34;
+      const gap = Math.max(18, singleLw * .24), edge = Math.max(12, w * .015), minOtherLw = 44;
       const availLeft = L.x0 - gap - edge;
-      const availRight = (w - (L.x0 + lw * 4)) - gap - edge;
+      const availRight = (w - (L.x0 + singleLw * 4)) - gap - edge;
       const order = G.other.priority === 'left' ? ['left', 'right'] : ['right', 'left'];
       let chosenSide = null, chosenAvail = 0;
-      for (const side of order) {
-        const av = side === 'left' ? availLeft : availRight;
-        if (av >= minOtherLw * 4) { chosenSide = side; chosenAvail = av; break; }
+      if (!(compact && h > w)) {
+        for (const side of order) {
+          const av = side === 'left' ? availLeft : availRight;
+          if (av >= minOtherLw * 4) { chosenSide = side; chosenAvail = av; break; }
+        }
       }
       if (chosenSide) {
-        const olw = Math.min(lw * .86, chosenAvail / 4);
+        const olw = Math.min(singleLw * .86, chosenAvail / 4);
         G.other.lw = olw;
         G.other.side = chosenSide;
-        G.other.x0 = chosenSide === 'left' ? L.x0 - gap - olw * 4 : L.x0 + lw * 4 + gap;
+        G.other.x0 = chosenSide === 'left' ? L.x0 - gap - olw * 4 : L.x0 + singleLw * 4 + gap;
       } else {
         G.other.lw = 0;
         G.other.side = null;

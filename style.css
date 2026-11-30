@@ -104,6 +104,10 @@ footer button:hover{color:var(--red)}
 .mpResultsHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font:800 16px var(--d);letter-spacing:.04em}
 .mpResultsHead em{font-style:normal;color:var(--red);font-size:12px;letter-spacing:.16em}
 .mpResultsSub{display:flex;justify-content:space-between;color:var(--mute);font-size:12px}
+.mpAwards{margin-top:10px;padding-top:8px;border-top:1px solid rgba(239,228,208,.14);display:grid;gap:5px}
+.mpAwardRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12px}
+.mpAwardRow span{color:var(--mute)}
+.mpAwardRow strong{font:800 13px var(--d);color:var(--bone);text-align:right}
 /* keys & inputs */
 #keys{display:flex;gap:12px}
 .k{width:78px;height:78px;border:2px solid var(--c);font:800 30px var(--d);transition:.25s var(--ez)}
