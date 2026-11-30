@@ -28,6 +28,7 @@
 <section id="game" class="screen">
   <canvas id="cv"></canvas>
   <button id="mobilePause" aria-label="Pause game" title="Pause">Ⅱ</button>
+  <button id="skipIntro" hidden>skip intro <small>space</small></button>
   <div id="prog"></div>
   <div id="hl"><div id="jd"></div><div id="cb"></div></div>
   <div id="hr"><div id="sc">0</div><div id="ac">100.0%</div><div id="mpHud" hidden></div></div>
@@ -150,8 +151,17 @@
       <label class="lbl" for="impDiff">difficulty</label><select id="impDiff" class="textInput"></select>
       <p id="impInfo" class="recordHint"></p>
     </div>
-    <label class="lbl" for="impMedia">song audio / video file <span id="impMediaNote"></span></label><input id="impMedia" type="file" accept="video/*,audio/*,.ogg,.mp3,.wav,.mp4,.webm">
-    <label class="lbl" for="impLink">video link (optional, used instead of the file name)</label><input id="impLink" class="textInput" placeholder="https://.../video.mp4">
+    <div id="impEmbeddedBox" class="impEmbeddedBox" hidden>
+      <p class="recordHint">Embedded music detected: <strong id="impEmbeddedName"></strong> — ready to use automatically.</p>
+      <div class="impEmbeddedActions">
+        <a id="impDownloadAudio" class="var impDlBtn">download audio</a>
+        <button type="button" id="impToggleCustomMedia" class="var">replace music (optional)</button>
+      </div>
+    </div>
+    <div id="impMediaWrap">
+      <label class="lbl" for="impMedia">song audio / video file <span id="impMediaNote"></span></label><input id="impMedia" type="file" accept="video/*,audio/*,.ogg,.mp3,.wav,.mp4,.webm">
+      <label class="lbl" for="impLink">video link (optional, used instead of the file name)</label><input id="impLink" class="textInput" placeholder="https://.../video.mp4">
+    </div>
     <p id="impError" class="recordError" role="status"></p>
     <button id="runImport">import song</button><button id="cancelImport">cancel</button>
   </div>
@@ -178,15 +188,37 @@
   <button id="clearMidi" class="var" hidden>clear midi binds</button>
   <p class="lbl">volume</p><input id="vol" type="range" min="0" max="1" step=".05">
   <p class="lbl">video brightness</p><input id="dim" type="range" min="0" max=".8" step=".02">
+  <p class="lbl">strumline opacity <span id="laneAlphaV"></span></p><input id="laneAlpha" type="range" min="0" max="1" step=".02">
   <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
   <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
   <p class="lbl">scroll direction</p><button id="scrollDir">upscroll</button>
+  <p class="lbl">note style · <span id="noteStyleLabel">Geometry</span></p><button id="openNoteCustom">customize notes ▸</button>
   <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
-  <p class="lbl">perfect note splash</p><button id="perfectSplash">on</button>
+  <p class="lbl">note hit sfx</p><button id="hitSfx">off</button>
   <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
   <button id="closeSet">done</button>
 </div></section>
+
+<section id="noteCustomModal" class="screen ov">
+  <div class="box wide">
+    <p class="calibrationEyebrow">visual customization</p>
+    <h2>note style</h2>
+    <canvas id="notePreviewCv"></canvas>
+    <p class="lbl">shape & theme</p>
+    <div id="noteStyleGrid" class="noteStyleGrid"></div>
+    <p class="lbl">note size <span id="noteScaleV"></span></p><input id="noteScale" type="range" min=".75" max="1.25" step=".05">
+    <p class="lbl">glow intensity <span id="noteGlowV"></span></p><input id="noteGlow" type="range" min="0" max="1.5" step=".05">
+    <p class="lbl">hold trail style</p><button id="holdStyleBtn">solid</button>
+    <p class="lbl">perfect note splash</p><button id="perfectSplash">on</button>
+    <p class="lbl">splash range <span id="splashIntensityV"></span></p><input id="splashIntensity" type="range" min=".25" max="1.75" step=".05">
+    <p class="lbl">strumline opacity <span id="ncLaneAlphaV"></span></p><input id="ncLaneAlpha" type="range" min="0" max="1" step=".02">
+    <div class="recordActions">
+      <button id="resetNoteCustom">reset default</button>
+      <button id="closeNoteCustom">done</button>
+    </div>
+  </div>
+</section>
 <div id="midiToast" role="status" aria-live="polite" hidden></div>
 <div id="wipe"></div>
 
@@ -196,6 +228,7 @@
 <script src="songs/sillybilly.js"></script>
 <script src="songs/ritimed.js"></script>
 <script src="songs/midnightdrive.js"></script>
+<script src="songs/badapple.js"></script>
 
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="game.js"></script>

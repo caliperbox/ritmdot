@@ -64,6 +64,10 @@ footer button:hover{color:var(--red)}
 @keyframes cnt{0%{transform:scale(2.2) rotate(-6deg);opacity:0}30%{opacity:1;transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:scale(.8)}}
 #mobilePause{display:none;position:absolute;z-index:10;top:max(14px,env(safe-area-inset-top));left:max(14px,env(safe-area-inset-left));width:44px;height:44px;border:1px solid rgba(239,228,208,.5);border-radius:50%;background:rgba(15,12,11,.72);font:800 18px var(--d);backdrop-filter:blur(8px)}
 #mobilePause:active{background:var(--red);color:var(--ink)}
+#skipIntro{position:absolute;z-index:10;right:5vw;bottom:max(4vh,env(safe-area-inset-bottom));padding:12px 22px;border:1px solid var(--bone);border-radius:99px;background:rgba(15,12,11,.72);backdrop-filter:blur(8px);font:800 16px var(--d);letter-spacing:-.01em;animation:up .5s var(--ez) both;transition:background .25s,color .25s,border-color .25s,transform .25s var(--ez)}
+#skipIntro small{margin-left:10px;font:500 10px var(--m);letter-spacing:.14em;text-transform:uppercase;opacity:.6}
+#skipIntro:hover{background:var(--red);border-color:var(--red);color:var(--ink);transform:scale(1.05)}
+@media(pointer:coarse){#skipIntro small{display:none}}
 #calibration.screen{z-index:30;display:grid;place-items:center;background:rgba(10,8,7,.9);backdrop-filter:blur(14px)}
 .calibrationPanel{width:min(440px,90vw);display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center}
 .calibrationEyebrow{color:var(--red);font-size:11px;letter-spacing:.18em;text-transform:uppercase}
@@ -216,9 +220,23 @@ input[type=range]{width:100%;accent-color:var(--red)}
 .var:hover{border-color:var(--red);color:var(--red)}
 .var.on{background:var(--bone);border-color:var(--bone);color:var(--ink)}
 .vtag{display:inline-block;margin-left:10px;padding:1px 8px;border:1px solid currentColor;border-radius:99px;font-size:10px;letter-spacing:.1em;text-transform:uppercase;opacity:.75}
-#impFields{display:flex;flex-direction:column;gap:12px;width:100%}
+#impFields,#impMediaWrap{display:flex;flex-direction:column;gap:12px;width:100%}
 select.textInput{font:inherit}
-#mediaDl{color:var(--red);text-decoration:underline;cursor:pointer;font-size:12px}
+.impEmbeddedBox{display:flex;flex-direction:column;gap:10px;width:100%;padding:12px 14px;border:1px solid rgba(79,227,176,.45);background:rgba(79,227,176,.08)}
+.impEmbeddedBox strong{color:var(--bone)}
+.impEmbeddedActions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.impDlBtn{display:inline-flex;align-items:center;gap:6px;border-color:#4fe3b0!important;color:#4fe3b0!important;text-decoration:none}
+.impDlBtn:hover{background:#4fe3b0!important;color:var(--ink)!important}
+#mediaDl{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px solid #4fe3b0;border-radius:99px;color:#4fe3b0;text-decoration:none;cursor:pointer;font-size:12px;letter-spacing:.08em;text-transform:uppercase;transition:.25s var(--ez)}
+#mediaDl:hover{background:#4fe3b0;color:var(--ink)}
+#noteCustomModal{z-index:25}
+#notePreviewCv{width:100%;height:152px;border:1px solid rgba(239,228,208,.18);background:radial-gradient(circle at 50% 30%,rgba(255,74,28,.12),rgba(10,8,7,.92))}
+.noteStyleGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;width:100%}
+.noteStyleCard{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:10px 12px;border:1px solid rgba(239,228,208,.2);background:rgba(15,12,11,.7);text-align:left;transition:.2s var(--ez)}
+.noteStyleCard:hover{border-color:var(--red);transform:translateY(-2px)}
+.noteStyleCard.on{border-color:var(--red);background:rgba(255,74,28,.16)}
+.noteStyleCard strong{font:800 15px var(--d);color:var(--bone)}
+.noteStyleCard small{font-size:10px;color:var(--mute);line-height:1.35}
 :focus-visible{outline:2px solid var(--red);outline-offset:4px}
 #list li:focus-visible{outline-offset:-3px}
 #game{touch-action:none;user-select:none;-webkit-user-select:none}
@@ -246,6 +264,7 @@ select.textInput{font:inherit}
   #keys{gap:7px;width:100%}
   .k{width:min(18vw,68px);height:min(18vw,68px)}
   #songCode{width:100%}
+  .noteStyleGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .rwrap{gap:3vw;max-width:96vw}
   .rk{font-size:38vw}
   .rs{width:67vw}
