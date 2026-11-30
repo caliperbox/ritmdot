@@ -11,10 +11,13 @@
 
 <section id="home" class="screen on">
   <div class="left">
-    <h1>RITM<i>.</i></h1>
+    <div class="topRow">
+      <h1>RITM<i>.</i></h1>
+      <button id="mpBadge" hidden></button>
+    </div>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
-    <footer><button id="openSet">settings</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>↑ ↓ browse  ·  enter play</span></footer>
+    <footer><button id="openSet">settings</button><button id="openMp">multiplayer</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>↑ ↓ browse  ·  enter play</span></footer>
   </div>
   <div class="right"><canvas id="disc"></canvas><div id="info"></div></div>
 </section>
@@ -24,7 +27,7 @@
   <button id="mobilePause" aria-label="Pause game" title="Pause">Ⅱ</button>
   <div id="prog"></div>
   <div id="hl"><div id="jd"></div><div id="cb"></div></div>
-  <div id="hr"><div id="sc">0</div><div id="ac">100.0%</div></div>
+  <div id="hr"><div id="sc">0</div><div id="ac">100.0%</div><div id="mpHud" hidden></div></div>
   <div id="ttl"></div><div id="count"></div>
 </section>
 
@@ -42,6 +45,75 @@
 
 <section id="pause" class="screen ov"><div class="box"><h2>paused</h2><button id="resume">resume</button><button id="quit">leave song</button></div></section>
 <section id="results" class="screen ov"></section>
+
+<section id="mpModal" class="screen ov">
+  <div class="box wide">
+    <h2>multiplayer</h2>
+    <label class="lbl" for="mpName">your name</label>
+    <input id="mpName" class="textInput" maxlength="20" placeholder="Player">
+
+    <div id="mpSetupView">
+      <div class="mpCols">
+        <div class="mpPanel">
+          <p class="lbl">host a party</p>
+          <p class="recordHint">Create a room code and pick songs from your crate.</p>
+          <button id="hostMp" class="mpPrimaryBtn">host party</button>
+        </div>
+        <div class="mpPanel">
+          <p class="lbl">join with code</p>
+          <input id="mpCodeInput" class="textInput mpCodeInput" maxlength="16" placeholder="ABCD" autocomplete="off" spellcheck="false">
+          <button id="joinMp" class="mpPrimaryBtn">join party</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="mpLobbyView" hidden>
+      <div class="mpCodeBox">
+        <div>
+          <span class="lbl">party code</span>
+          <strong id="mpCodeDisplay" class="mpCode">----</strong>
+        </div>
+        <button id="copyMpCode" class="var">copy code</button>
+      </div>
+      <div class="mpRoster">
+        <div class="mpMember"><span class="mpDot on"></span><strong id="mpHostLabel">Host</strong><small>HOST</small></div>
+        <div class="mpMember"><span id="mpGuestDot" class="mpDot"></span><strong id="mpGuestLabel">Waiting for player…</strong><small>GUEST</small></div>
+      </div>
+      <p id="mpLobbyHint" class="recordHint"></p>
+      <div class="recordActions">
+        <button id="mpBrowseBtn" hidden>pick a song</button>
+        <button id="leaveMp">leave party</button>
+      </div>
+    </div>
+
+    <p id="mpStatus" class="recordHint" role="status"></p>
+    <button id="closeMp">close</button>
+  </div>
+</section>
+
+<section id="mpReady" class="screen ov">
+  <div class="box wide">
+    <p class="calibrationEyebrow">party match · pick your variation</p>
+    <h2 id="mpSongTitle">Song Title</h2>
+    <p id="mpSongMeta" class="recordHint"></p>
+    <div class="mpPlayers">
+      <div class="mpCard">
+        <div class="mpCardHead"><strong id="mpMeName">You</strong><span id="mpMeReadyTag" class="vtag">choosing</span></div>
+        <div id="mpMyVars" class="vars"></div>
+      </div>
+      <div class="mpCard">
+        <div class="mpCardHead"><strong id="mpPeerName">Partner</strong><span id="mpPeerReadyTag" class="vtag">choosing</span></div>
+        <p id="mpPeerVarLabel" class="mpPeerVar">Main</p>
+      </div>
+    </div>
+    <p id="mpReadyHint" class="recordHint" role="status"></p>
+    <div class="recordActions">
+      <button id="mpReadyBtn">ready</button>
+      <button id="mpStartNow" hidden>start song</button>
+      <button id="cancelMpReady">back to crate</button>
+    </div>
+  </div>
+</section>
 
 <section id="recorder" class="screen ov">
   <div class="box wide" id="recordSetup">
@@ -105,7 +177,7 @@
   <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
   <p class="lbl">scroll direction</p><button id="scrollDir">upscroll</button>
-  <p class="lbl">other chart variant</p><button id="otherVar">off</button>
+  <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
   <button id="closeSet">done</button>
 </div></section>
 <div id="wipe"></div>
@@ -117,6 +189,6 @@
 <script src="songs/dadbattle.js"></script>
 <script src="songs/sillybilly.js"></script>
 
-
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="game.js"></script>
 </body></html>
