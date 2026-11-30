@@ -1,7 +1,7 @@
 ﻿(() => {
 const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), B = document.body;
 const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], PW = 80, OKW = 160, APP = 1250;
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, otherVar: 'off', vars: {} }, JSON.parse(localStorage.ritmCfg || '{}'));
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, otherVar: 'off', vars: {}, mpName: '' }, JSON.parse(localStorage.ritmCfg || '{}'));
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 const best = JSON.parse(localStorage.ritmBest || '{}');
 const save = () => { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) };
@@ -10,8 +10,8 @@ const RITM_PATCHED = true;
 const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4' };
 const cleanText = x => String(x == null ? '' : x).replace(/[<>&"'`\\]/g, '').trim().slice(0, 60);
 const isLink = u => /^https?:\/\//i.test(u);
-const OTHER_VAR_MODES = ['off', 'left', 'right'];
-const otherVarLabel = v => v === 'left' ? 'left side' : v === 'right' ? 'right side' : 'off';
+const OTHER_VAR_MODES = ['off', 'right', 'left'];
+const otherVarLabel = v => v === 'left' ? 'left priority' : v === 'right' ? 'right priority' : 'off';
 
 // ---------- variations ----------
 const variants = s => s.variations && s.variations.length ? s.variations : [{ name: 'Main', chart: s.chart }];
@@ -115,6 +115,362 @@ function mediaClockMs() {
   return Math.max(0, vid.currentTime * 1000 - audioOutputDelay(ctxA || sfxCtx));
 }
 
+/* ---------- multiplayer (PeerJS WebRTC party) ---------- */
+const MP_PREFIX = 'ritm-party-';
+const MP_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const mp = {
+  peer: null, conn: null, role: null, code: '',
+  myName: cleanText(cfg.mpName) || '', peerName: '',
+  connected: false, song: null,
+  hostVi: 0, guestVi: 0, hostReady: false, guestReady: false,
+  startTimer: null, peerResult: null,
+  peerScore: 0, peerCombo: 0, peerAcc: 100, lastSyncAt: 0
+};
+const mpActive = () => !!(mp.role && mp.conn && mp.connected);
+const mpSend = msg => { if (mp.conn && mp.conn.open) try { mp.conn.send(msg) } catch (e) {} };
+function makeRoomCode() {
+  let out = '';
+  for (let i = 0; i < 4; i++) out += MP_CHARS[Math.floor(Math.random() * MP_CHARS.length)];
+  return out;
+}
+function syncMpBadge() {
+  const badge = $('#mpBadge');
+  if (!mp.role) { badge.hidden = true; return }
+  badge.hidden = false;
+  badge.textContent = mp.connected
+    ? `party · ${mp.code} · ${mp.peerName || 'partner'}`
+    : `hosting · ${mp.code}`;
+}
+function updateMpLobbyUI() {
+  const inRoom = !!mp.role;
+  $('#mpSetupView').hidden = inRoom;
+  $('#mpLobbyView').hidden = !inRoom;
+  if (!inRoom) { syncMpBadge(); return }
+  $('#mpCodeDisplay').textContent = mp.code || '----';
+  const hostName = mp.role === 'host' ? (mp.myName || 'Host') : (mp.peerName || 'Host');
+  const guestName = mp.role === 'guest' ? (mp.myName || 'Guest') : (mp.connected ? (mp.peerName || 'Guest') : 'Waiting for player…');
+  $('#mpHostLabel').textContent = hostName;
+  $('#mpGuestLabel').textContent = guestName;
+  $('#mpGuestDot').classList.toggle('on', mp.connected);
+  $('#mpBrowseBtn').hidden = !(mp.role === 'host' && mp.connected);
+  $('#mpLobbyHint').textContent = mp.connected
+    ? (mp.role === 'host' ? 'Partner connected! Close or click "pick a song" and hit play on any song.' : 'Connected! Waiting for the host to pick a song…')
+    : 'Share this 4-letter code so a friend can join your party.';
+  syncMpBadge();
+}
+function disconnectMp(silent = false) {
+  clearTimeout(mp.startTimer);
+  if (mp.conn) { try { mp.conn.close() } catch (e) {} mp.conn = null }
+  if (mp.peer) { try { mp.peer.destroy() } catch (e) {} mp.peer = null }
+  mp.role = null; mp.code = ''; mp.peerName = ''; mp.connected = false;
+  mp.song = null; mp.peerResult = null;
+  $('#mpReady').classList.remove('on');
+  $('#mpHud').hidden = true;
+  if (!silent) $('#mpStatus').textContent = 'Left the party.';
+  updateMpLobbyUI();
+}
+function bindMpConnection(conn) {
+  mp.conn = conn;
+  conn.on('open', () => {
+    mp.connected = true;
+    mpSend({ type: 'mp_hello', name: mp.myName || (mp.role === 'host' ? 'Host' : 'Guest') });
+    updateMpLobbyUI();
+  });
+  conn.on('data', handleMpMessage);
+  conn.on('close', () => {
+    const wasConnected = mp.connected;
+    mp.connected = false; mp.conn = null; mp.peerName = '';
+    clearTimeout(mp.startTimer);
+    $('#mpReady').classList.remove('on');
+    $('#mpHud').hidden = true;
+    if (wasConnected) {
+      $('#mpStatus').textContent = 'Partner disconnected.';
+      if (mode === 'game' && G) $('#ttl').textContent = `${G.s.title} — PARTNER DISCONNECTED`;
+    }
+    updateMpLobbyUI();
+  });
+  conn.on('error', err => {
+    $('#mpStatus').textContent = `Connection error: ${err?.message || 'lost connection'}`;
+  });
+}
+function openMpModal() {
+  $('#mpName').value = mp.myName || cfg.mpName || '';
+  $('#mpStatus').textContent = '';
+  updateMpLobbyUI();
+  $('#mpModal').classList.add('on');
+}
+function closeMpModal() {
+  $('#mpModal').classList.remove('on');
+  syncMpBadge();
+}
+function startHosting(tries = 0) {
+  if (typeof Peer === 'undefined') {
+    $('#mpStatus').textContent = 'Multiplayer library is still loading or offline. Check your connection.';
+    return;
+  }
+  disconnectMp(true);
+  mp.myName = cleanText($('#mpName').value) || 'Host';
+  cfg.mpName = mp.myName; save();
+  const code = makeRoomCode();
+  mp.role = 'host'; mp.code = code;
+  $('#mpStatus').textContent = 'Creating party room…';
+  updateMpLobbyUI();
+  const peer = mp.peer = new Peer(MP_PREFIX + code);
+  peer.on('open', () => {
+    if (mp.peer !== peer) return;
+    $('#mpStatus').textContent = '';
+    updateMpLobbyUI();
+  });
+  peer.on('connection', conn => {
+    if (mp.conn && mp.conn.open) { conn.close(); return }
+    bindMpConnection(conn);
+  });
+  peer.on('error', err => {
+    if (mp.peer !== peer) return;
+    if (err && err.type === 'unavailable-id' && tries < 6) { startHosting(tries + 1); return }
+    $('#mpStatus').textContent = `Could not host party (${err?.type || 'network error'}).`;
+    disconnectMp(true);
+  });
+}
+function joinParty() {
+  if (typeof Peer === 'undefined') {
+    $('#mpStatus').textContent = 'Multiplayer library is still loading or offline. Check your connection.';
+    return;
+  }
+  const raw = $('#mpCodeInput').value.trim().toUpperCase().replace(/^RITM-PARTY-/, '').replace(/[^A-Z0-9]/g, '');
+  if (raw.length < 4) {
+    $('#mpStatus').textContent = 'Enter the 4-character party code.';
+    return;
+  }
+  disconnectMp(true);
+  mp.myName = cleanText($('#mpName').value) || 'Guest';
+  cfg.mpName = mp.myName; save();
+  mp.role = 'guest'; mp.code = raw;
+  $('#mpStatus').textContent = `Connecting to ${raw}…`;
+  updateMpLobbyUI();
+  const peer = mp.peer = new Peer();
+  peer.on('open', () => {
+    if (mp.peer !== peer) return;
+    const conn = peer.connect(MP_PREFIX + raw, { reliable: true });
+    bindMpConnection(conn);
+  });
+  peer.on('error', err => {
+    if (mp.peer !== peer) return;
+    const msg = err && err.type === 'peer-unavailable'
+      ? `No party found with code "${raw}". Check the code and make sure the host is online.`
+      : `Could not join party (${err?.type || 'network error'}).`;
+    disconnectMp(true);
+    $('#mpStatus').textContent = msg;
+  });
+}
+function openMpReady(song, hostVi, guestVi) {
+  clearTimeout(mp.startTimer);
+  mp.song = song;
+  mp.hostVi = hostVi;
+  mp.guestVi = guestVi;
+  mp.hostReady = false;
+  mp.guestReady = false;
+  $('#mpModal').classList.remove('on');
+  $('#mpReady').classList.add('on');
+  renderMpReady();
+}
+function renderMpReady() {
+  const s = mp.song; if (!s) return;
+  const vs = variants(s);
+  const isHost = mp.role === 'host';
+  const myVi = isHost ? mp.hostVi : mp.guestVi;
+  const peerVi = isHost ? mp.guestVi : mp.hostVi;
+  const myReady = isHost ? mp.hostReady : mp.guestReady;
+  const peerReady = isHost ? mp.guestReady : mp.hostReady;
+
+  $('#mpSongTitle').textContent = s.title;
+  $('#mpSongMeta').textContent = `${s.artist} — ${s.bpm} BPM`;
+  $('#mpMeName').textContent = `${mp.myName || (isHost ? 'Host' : 'Guest')} (You)`;
+  $('#mpPeerName').textContent = mp.peerName || (isHost ? 'Guest' : 'Host');
+
+  const meTag = $('#mpMeReadyTag');
+  meTag.textContent = myReady ? 'ready' : 'choosing';
+  meTag.classList.toggle('ready', myReady);
+
+  const peerTag = $('#mpPeerReadyTag');
+  peerTag.textContent = peerReady ? 'ready' : 'choosing';
+  peerTag.classList.toggle('ready', peerReady);
+
+  $('#mpMyVars').innerHTML = vs.map((v, i) =>
+    `<button class="var${i === myVi ? ' on' : ''}" data-mpv="${i}">${v.name}</button>`
+  ).join('');
+  $('#mpMyVars').querySelectorAll('[data-mpv]').forEach(btn => btn.onclick = () => {
+    const idx = +btn.dataset.mpv;
+    if (isHost) { mp.hostVi = idx; cfg.vars[s.id] = idx; save(); syncVtag(); }
+    else mp.guestVi = idx;
+    mpSend({ type: 'mp_var', vi: idx });
+    renderMpReady();
+  });
+
+  $('#mpPeerVarLabel').textContent = vs[peerVi] ? vs[peerVi].name : 'Main';
+  $('#mpReadyBtn').textContent = myReady ? 'unready' : 'ready';
+  $('#mpStartNow').hidden = !isHost;
+  $('#mpReadyHint').textContent = (mp.hostReady && mp.guestReady)
+    ? 'Both players ready — launching song…'
+    : (vs.length > 1
+      ? 'Pick any variation you want, or hit ready to keep the assigned split.'
+      : 'Hit ready when you are set.');
+}
+function checkMpBothReady() {
+  clearTimeout(mp.startTimer);
+  if (mp.role === 'host' && mp.hostReady && mp.guestReady && mp.song) {
+    mp.startTimer = setTimeout(() => launchMpMatch(), 900);
+  }
+}
+function launchMpMatch() {
+  if (!mpActive() || !mp.song) return;
+  clearTimeout(mp.startTimer);
+  const payload = { type: 'mp_start', hostVi: mp.hostVi, guestVi: mp.guestVi };
+  mpSend(payload);
+  beginMpSong(mp.hostVi, mp.guestVi);
+}
+function beginMpSong(hostVi, guestVi) {
+  const s = mp.song; if (!s) return;
+  const isHost = mp.role === 'host';
+  const myVi = isHost ? hostVi : guestVi;
+  const peerVi = isHost ? guestVi : hostVi;
+  mp.peerResult = null;
+  mp.peerScore = 0; mp.peerCombo = 0; mp.peerAcc = 100;
+  $('#mpReady').classList.remove('on');
+  $('#mpModal').classList.remove('on');
+  setVideo(s);
+  if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
+  vid.muted = true; vid.volume = cfg.vol;
+  vid.play().catch(() => {});
+  mode = 'wait';
+  wipe(() => {
+    mode = 'game'; B.className = 'game'; show('game');
+    setup(s, myVi, { peerVi, peerName: mp.peerName || (isHost ? 'Guest' : 'Host') });
+  });
+}
+function updateMpHud() {
+  const el = $('#mpHud');
+  if (!G || !G.other || !G.other.remote) { el.hidden = true; return }
+  el.hidden = false;
+  el.innerHTML = `<small>${G.other.name}</small>${Math.round(mp.peerScore).toLocaleString()} · ${mp.peerAcc.toFixed(1)}%`;
+}
+function handleMpMessage(msg) {
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'mp_hello') {
+    mp.peerName = cleanText(msg.name) || (mp.role === 'host' ? 'Guest' : 'Host');
+    updateMpLobbyUI();
+    if ($('#mpReady').classList.contains('on')) renderMpReady();
+  } else if (msg.type === 'mp_song') {
+    // Guest receives chosen song + assigned different variation
+    const incoming = msg.song;
+    const local = S.find(x => x.id === incoming.id) || S.find(x => x.title === incoming.title && x.artist === incoming.artist);
+    const songObj = local ? Object.assign({}, incoming, { video: local.video }) : incoming;
+    openMpReady(songObj, msg.hostVi | 0, msg.guestVi | 0);
+  } else if (msg.type === 'mp_var') {
+    if (mp.role === 'host') mp.guestVi = msg.vi | 0;
+    else mp.hostVi = msg.vi | 0;
+    renderMpReady();
+  } else if (msg.type === 'mp_ready') {
+    if (mp.role === 'host') mp.guestReady = !!msg.ready;
+    else mp.hostReady = !!msg.ready;
+    renderMpReady();
+    checkMpBothReady();
+  } else if (msg.type === 'mp_cancel_ready') {
+    clearTimeout(mp.startTimer);
+    $('#mpReady').classList.remove('on');
+    if (mode !== 'home') home();
+  } else if (msg.type === 'mp_start') {
+    beginMpSong(msg.hostVi | 0, msg.guestVi | 0);
+  } else if (msg.type === 'mp_key') {
+    if (!G || !G.other || !G.other.remote) return;
+    const l = msg.l | 0;
+    if (l >= 0 && l < 4) {
+      G.other.heldKey[l] = !!msg.down;
+      if (msg.down) G.other.pr[l] = 1;
+    }
+  } else if (msg.type === 'mp_hit') {
+    if (!G || !G.other || !G.other.remote) return;
+    const l = msg.l | 0, n = G.other.notes[msg.ni];
+    if (n && !n.st) {
+      n.st = msg.q || 2;
+      G.other.fl[l] = .85;
+      G.other.pr[l] = 1;
+      if (msg.hold) G.other.holds[l] = n;
+      else autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
+    }
+  } else if (msg.type === 'mp_hold_end') {
+    if (!G || !G.other || !G.other.remote) return;
+    const l = msg.l | 0, hn = G.other.holds[l] || G.other.notes[msg.ni];
+    G.other.holds[l] = null;
+    if (hn) {
+      hn.st = msg.ok ? 2 : -1;
+      if (msg.ok) {
+        G.other.fl[l] = .85;
+        autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
+      }
+    }
+  } else if (msg.type === 'mp_miss') {
+    if (!G || !G.other || !G.other.remote) return;
+    const n = G.other.notes[msg.ni];
+    if (n && !n.st) n.st = -1;
+  } else if (msg.type === 'mp_state') {
+    mp.peerScore = +msg.score || 0;
+    mp.peerCombo = msg.combo | 0;
+    mp.peerAcc = Number.isFinite(msg.acc) ? msg.acc : 100;
+    updateMpHud();
+  } else if (msg.type === 'mp_finish') {
+    mp.peerResult = msg;
+    if (mode === 'game' && G && G.state === 'end') renderMpResultsBanner();
+  }
+}
+function renderMpResultsBanner() {
+  const wrap = $('#mpResultsBox');
+  if (!wrap || !G || !G.other || !G.other.remote) return;
+  const pr = mp.peerResult;
+  if (!pr) {
+    wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${G.other.name}</span><em>FINISHING…</em></div><div class="mpResultsSub"><span>${Math.round(mp.peerScore).toLocaleString()} pts</span><span>${mp.peerAcc.toFixed(1)}%</span></div>`;
+    return;
+  }
+  const outcome = G.score > pr.score ? 'VICTORY' : G.score < pr.score ? 'RUNNER-UP' : 'TIE';
+  wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${G.other.name} (${pr.varName || G.other.name})</span><em>${outcome}</em></div><div class="mpResultsSub"><span>Rank ${pr.rank} · ${Math.round(pr.score).toLocaleString()} pts</span><span>${(pr.acc * 100).toFixed(2)}%</span></div>`;
+}
+$('#openMp').onclick = openMpModal;
+$('#mpBadge').onclick = openMpModal;
+$('#closeMp').onclick = closeMpModal;
+$('#hostMp').onclick = () => startHosting();
+$('#joinMp').onclick = joinParty;
+$('#mpCodeInput').oninput = e => { e.target.value = e.target.value.toUpperCase() };
+$('#mpName').oninput = e => {
+  mp.myName = cleanText(e.target.value);
+  cfg.mpName = mp.myName; save();
+  if (mpActive()) mpSend({ type: 'mp_hello', name: mp.myName || (mp.role === 'host' ? 'Host' : 'Guest') });
+  updateMpLobbyUI();
+};
+$('#copyMpCode').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(mp.code);
+    $('#mpStatus').textContent = `Copied code ${mp.code}.`;
+  } catch (e) {
+    $('#mpStatus').textContent = `Room code: ${mp.code}`;
+  }
+};
+$('#mpBrowseBtn').onclick = closeMpModal;
+$('#leaveMp').onclick = () => disconnectMp(false);
+$('#mpReadyBtn').onclick = () => {
+  if (!mpActive()) return;
+  if (mp.role === 'host') mp.hostReady = !mp.hostReady;
+  else mp.guestReady = !mp.guestReady;
+  mpSend({ type: 'mp_ready', ready: mp.role === 'host' ? mp.hostReady : mp.guestReady });
+  renderMpReady();
+  checkMpBothReady();
+};
+$('#mpStartNow').onclick = launchMpMatch;
+$('#cancelMpReady').onclick = () => {
+  clearTimeout(mp.startTimer);
+  $('#mpReady').classList.remove('on');
+  if (mpActive()) mpSend({ type: 'mp_cancel_ready' });
+};
+
 /* ---------- UI sounds (never played during gameplay or recording) ---------- */
 function uiSound(type) {
   if (mode === 'calibration') return;
@@ -194,8 +550,8 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => {
   const item = e.target.closest('button, #list li[data-i]');
   if (!item) return;
-  if (item.id === 'quit' || item.id === 'closeSet' || item.id === 'cancelRecord' || item.id === 'closeRecorder' || item.id === 'bk') uiSound('back');
-  else if (item.id === 'play' || item.id === 'startRecord' || item.id === 'playRecorded' || item.id === 'resume' || item.id === 'rt' || item.id === 'createSong') uiSound('confirm');
+  if (item.id === 'quit' || item.id === 'closeSet' || item.id === 'cancelRecord' || item.id === 'closeRecorder' || item.id === 'bk' || item.id === 'closeMp' || item.id === 'leaveMp' || item.id === 'cancelMpReady') uiSound('back');
+  else if (item.id === 'play' || item.id === 'startRecord' || item.id === 'playRecorded' || item.id === 'resume' || item.id === 'rt' || item.id === 'createSong' || item.id === 'hostMp' || item.id === 'joinMp' || item.id === 'mpReadyBtn' || item.id === 'mpStartNow') uiSound('confirm');
   else uiSound(item.matches('#list li[data-i]') && +item.dataset.i !== si ? 'select' : 'click');
 }, true);
 function spec(t) {
@@ -244,13 +600,33 @@ $('#q').oninput = renderList;
 $('#list').onclick = e => {
   if (e.target.closest('.vtag')) { const row = e.target.closest('li[data-i]'); if (+row.dataset.i !== si) pick(+row.dataset.i); cycleVar(); return }
   const li = e.target.closest('li[data-i]'); if (!li) return; +li.dataset.i === si ? play() : pick(+li.dataset.i) };
-function play() { if (!sel || mode !== 'home') return;
+function play() {
+  if (!sel || mode !== 'home') return;
+  if (mpActive()) {
+    if (mp.role !== 'host') {
+      openMpModal();
+      $('#mpStatus').textContent = 'Only the party host can pick a song.';
+      return;
+    }
+    const vs = variants(sel);
+    const hostVi = varIdx(sel);
+    const guestVi = vs.length > 1 ? (hostVi + 1) % vs.length : 0;
+    const shareSong = {
+      id: sel.id, title: sel.title, artist: sel.artist, bpm: sel.bpm,
+      offset: sel.offset || 0, difficulty: sel.difficulty, preview: sel.preview || 0,
+      video: sel.video, color: sel.color,
+      ...(sel.variations ? { variations: sel.variations } : { chart: sel.chart })
+    };
+    mpSend({ type: 'mp_song', song: shareSong, hostVi, guestVi });
+    openMpReady(sel, hostVi, guestVi);
+    return;
+  }
   // Start media in the user's tap gesture so mobile browsers allow audible playback after the count-in.
   setVideo(sel); if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
   vid.muted = true; vid.volume = cfg.vol; vid.play().catch(error => console.error('Could not start song video:', error));
   mode = 'wait'; wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel) })
 }
-function home() { G = null; mode = 'home'; B.className = 'home'; show('home'); preview() }
+function home() { G = null; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); preview() }
 
 /* ---------- chart recorder ---------- */
 // ---------- chart import: .fnfc, FNF .json (classic / Psych / v-slice), osu!mania .osu / .osz ----------
@@ -596,17 +972,40 @@ $('#playRecorded').onclick = () => {
 };
 
 /* ---------- game setup ---------- */
-function setup(s, vi = varIdx(s)) {
+function setup(s, vi = varIdx(s), mpSetup = null) {
   const vs = variants(s);
   const parseNotes = chart => chart.map(n => ({ t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t);
   const notes = parseNotes(vs[vi].chart);
   let other = null;
-  if (cfg.otherVar !== 'off' && vs.length > 1) {
+  if (mpSetup) {
+    const ovi = Math.min(Math.max(0, mpSetup.peerVi | 0), vs.length - 1);
+    other = {
+      remote: true,
+      side: cfg.otherVar === 'left' ? 'left' : 'right',
+      vi: ovi,
+      name: mpSetup.peerName || 'Partner',
+      varName: vs[ovi].name,
+      notes: parseNotes(vs[ovi].chart),
+      holds: [null, null, null, null],
+      heldKey: [false, false, false, false],
+      ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], x0: 0, lw: 0
+    };
+  } else if (cfg.otherVar !== 'off' && vs.length > 1) {
     const ovi = (vi + 1) % vs.length;
-    other = { side: cfg.otherVar, vi: ovi, name: vs[ovi].name, notes: parseNotes(vs[ovi].chart), holds: [null, null, null, null], ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], x0: 0 };
+    other = {
+      remote: false,
+      priority: cfg.otherVar,
+      side: cfg.otherVar,
+      vi: ovi,
+      name: vs[ovi].name,
+      notes: parseNotes(vs[ovi].chart),
+      holds: [null, null, null, null],
+      ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], x0: 0, lw: 0
+    };
   }
   const allNotes = other ? notes.concat(other.notes) : notes;
   const g = G = { s, vi, notes, other, holds: [null, null, null, null], end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
+  updateMpHud();
   P = []; vid.loop = false; vid.onloadedmetadata = () => {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   }; vid.onerror = null;
@@ -640,9 +1039,15 @@ function judge(t, col, glow, sub) {
 function bumpCombo(pop) { const e = $('#cb'); e.textContent = G.combo > 1 ? G.combo : ''; if (pop && G.combo > 1) e.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'ease-out' }) }
 function hit(n, e) {
   soundCue('hit');
-  if (n.dur) { n.st = 1; G.holds[n.l] = n; G.fl[n.l] = 1; pulseV = .45; return }
+  const ni = G.notes.indexOf(n);
+  if (n.dur) {
+    n.st = 1; G.holds[n.l] = n; G.fl[n.l] = 1; pulseV = .45;
+    if (G.other && G.other.remote) mpSend({ type: 'mp_hit', ni, l: n.l, q: 1, hold: true });
+    return;
+  }
   const q = Math.abs(e) <= PW ? 2 : 1; n.st = q; G[q === 2 ? 'p' : 'o']++; G.combo++; G.max = Math.max(G.max, G.combo);
   G.score += Math.round((q === 2 ? 300 : 100) * (1 + Math.min(G.combo, 100) / 40)); G.errs.push(e);
+  if (G.other && G.other.remote) mpSend({ type: 'mp_hit', ni, l: n.l, q, hold: false });
   burst(n.l, q); G.fl[n.l] = 1; pulseV = q === 2 ? 1 : .4;
   judge(q === 2 ? 'PERFECT' : 'OK', q === 2 ? '#efe4d0' : 'rgba(239,228,208,.6)', C[n.l], q === 2 ? '' : e < 0 ? 'early' : 'late'); bumpCombo(true);
 }
@@ -650,9 +1055,16 @@ function endHold(lane) {
   if (!G || !G.holds[lane]) return;
   syncGameClock();
   const n = G.holds[lane]; G.holds[lane] = null;
-  if (G.t - cfg.off < n.t + n.dur - OKW) { n.st = -1; G.m++; G.combo = 0; G.red = 1; judge('MISS', '#ff4a1c', '#ff4a1c', 'released hold'); bumpCombo(); return }
+  const ni = G.notes.indexOf(n);
+  if (G.t - cfg.off < n.t + n.dur - OKW) {
+    n.st = -1; G.m++; G.combo = 0; G.red = 1;
+    if (G.other && G.other.remote) mpSend({ type: 'mp_hold_end', ni, l: lane, ok: false });
+    judge('MISS', '#ff4a1c', '#ff4a1c', 'released hold'); bumpCombo(); return;
+  }
   const q = 2; n.st = q; G.p++; G.combo++; G.max = Math.max(G.max, G.combo);
-  G.score += Math.round(360 * (1 + Math.min(G.combo, 100) / 40)); burst(lane, q); G.fl[lane] = 1; pulseV = 1;
+  G.score += Math.round(360 * (1 + Math.min(G.combo, 100) / 40));
+  if (G.other && G.other.remote) mpSend({ type: 'mp_hold_end', ni, l: lane, ok: true });
+  burst(lane, q); G.fl[lane] = 1; pulseV = 1;
   judge('HOLD', '#efe4d0', C[lane], 'complete'); bumpCombo(true);
 }
 function syncGameClock() {
@@ -662,12 +1074,16 @@ function syncGameClock() {
   return G ? G.t : 0;
 }
 function miss(n, y, reason = '') {
-  n.st = -1; G.m++; G.combo = 0; G.red = 1; judge('MISS', '#ff4a1c', '#ff4a1c', reason); bumpCombo();
+  n.st = -1; G.m++; G.combo = 0; G.red = 1;
+  if (G.other && G.other.remote) mpSend({ type: 'mp_miss', ni: G.notes.indexOf(n), l: n.l });
+  judge('MISS', '#ff4a1c', '#ff4a1c', reason); bumpCombo();
   P.push({ k: 4, x: lx(n.l), y, l: 0, m: .7, vy: 320, sh: n.l });
 }
 function press(l) {
   if (G.state !== 'play') return;
-  G.pr[l] = 1; const tj = syncGameClock() - cfg.off;
+  G.pr[l] = 1;
+  if (G.other && G.other.remote) mpSend({ type: 'mp_key', l, down: true });
+  const tj = syncGameClock() - cfg.off;
   let nearest = null, nearestDelta = Infinity;
   for (let i = G.ni; i < G.notes.length; i++) {
     const n = G.notes[i], delta = Math.abs(n.t - tj);
@@ -688,8 +1104,8 @@ function burst(l, q) {
   if (q === 2) P.push({ k: 1, x, y, l: 0, m: .8, col: '#fff', r: R * .2, R: R * 3.8, w: 2 }, { k: 2, x, y, l: 0, m: .55, col, R: R * 2.6, rot: Math.random() * 6 }, { k: 3, x, y, l: 0, m: .16, col: '#fff', R: R * 1.1 });
   shake = Math.max(shake, q === 2 ? 9 : 3);
 }
-function autoBurst(x, y, l) {
-  const col = C[l], coarse = matchMedia('(pointer: coarse)').matches, n = coarse ? 10 : 18, R = L.lw;
+function autoBurst(x, y, l, R = L.lw) {
+  const col = C[l], coarse = matchMedia('(pointer: coarse)').matches, n = coarse ? 10 : 18;
   for (let i = 0; i < n; i++) {
     const a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.4, sp = 140 + Math.random() * 520;
     P.push({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .28 + Math.random() * .35, col: Math.random() < .25 ? '#fff' : col, s: 1 + Math.random() * 2.2 });
@@ -759,9 +1175,9 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, pr, fl, e, s, h, t
 
   if (label) {
     c.save();
-    c.globalAlpha = e * (isAuto ? .45 : .68);
+    c.globalAlpha = e * (isAuto ? .52 : .68);
     c.fillStyle = '#efe4d0';
-    c.font = `${Math.max(10, Math.min(12, lw * .13))}px "DM Mono",monospace`;
+    c.font = `${Math.max(10, Math.min(12, lw * .15))}px "DM Mono",monospace`;
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     c.fillText(label, x0 + lw * 2, ryIntro - dir * (rr * 1.65));
@@ -802,7 +1218,6 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, pr, fl, e, s, h, t
       c.fill();
     } else {
       c.globalAlpha = e * (.5 + pr[l] * .5); c.fillStyle = pr[l] > .3 ? '#0f0c0b' : '#efe4d0';
-      c.font = `${Math.max(14, Math.min(20, lw * .22))}px "Bricolage Grotesque",sans-serif`;
       c.font = `800 ${Math.max(14, Math.min(20, lw * .22))}px "Bricolage Grotesque",sans-serif`;
       c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText(cfg.keys[l].toUpperCase(), laneX(l), ryIntro + 1);
@@ -829,11 +1244,13 @@ function drawGame() {
   const cv = $('#cv'), [w, h, r] = fit(cv), c = cv.getContext('2d'); W = w; H = h; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
   const s = dt / 1000, compact = w <= 800 || matchMedia('(pointer: coarse)').matches;
   const ry = cfg.down ? h - Math.max(110, h * .17) : Math.max(110, h * .17), dir = cfg.down ? -1 : 1, D = cfg.down ? ry - 50 : h - ry - 50;
-  if (G.other) {
+  if (G.other && G.other.remote) {
+    // Multiplayer: side-by-side dual board layout
     const gap = compact ? Math.max(12, w * .03) : Math.max(32, w * .045);
     const sideMargin = compact ? 0 : Math.min(140, w * .11);
     const lw = compact ? (w - gap) / 8 : Math.min(96, (w - gap - sideMargin * 2) / 8);
     const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
+    G.other.lw = lw;
     if (G.other.side === 'left') {
       G.other.x0 = totalX0;
       L = { lw, x0: totalX0 + boardW + gap, ry, D, dir };
@@ -842,8 +1259,30 @@ function drawGame() {
       G.other.x0 = totalX0 + boardW + gap;
     }
   } else {
+    // Single-player: main board always stays dead-center at full size
     const lw = compact ? w / 4 : Math.min(118, w / 6.5);
     L = { lw, x0: compact ? 0 : (w - lw * 4) / 2, ry, D, dir };
+    if (G.other) {
+      // Place other chart variation in the empty right/left space using priority, not hard placement
+      const gap = Math.max(18, lw * .24), edge = Math.max(12, w * .015), minOtherLw = 34;
+      const availLeft = L.x0 - gap - edge;
+      const availRight = (w - (L.x0 + lw * 4)) - gap - edge;
+      const order = G.other.priority === 'left' ? ['left', 'right'] : ['right', 'left'];
+      let chosenSide = null, chosenAvail = 0;
+      for (const side of order) {
+        const av = side === 'left' ? availLeft : availRight;
+        if (av >= minOtherLw * 4) { chosenSide = side; chosenAvail = av; break; }
+      }
+      if (chosenSide) {
+        const olw = Math.min(lw * .86, chosenAvail / 4);
+        G.other.lw = olw;
+        G.other.side = chosenSide;
+        G.other.x0 = chosenSide === 'left' ? L.x0 - gap - olw * 4 : L.x0 + lw * 4 + gap;
+      } else {
+        G.other.lw = 0;
+        G.other.side = null;
+      }
+    }
   }
   if (G.state === 'play') {
     if (!(G.vok && vid.readyState < 3)) G.t += dt;
@@ -858,20 +1297,34 @@ function drawGame() {
     while (G.ni < N && G.notes[G.ni].t < tj - OKW) { const n = G.notes[G.ni++]; if (!n.st) miss(n, L.ry) }
     if (G.other) {
       const o = G.other;
-      while (o.ni < o.notes.length && o.notes[o.ni].t <= tj) {
-        const n = o.notes[o.ni++];
-        if (n.st) continue;
-        o.pr[n.l] = 1; o.fl[n.l] = .85;
-        if (n.dur > 0) { n.st = 1; o.holds[n.l] = n }
-        else { n.st = 2; autoBurst(o.x0 + (n.l + .5) * L.lw, L.ry, n.l) }
-      }
-      for (let l = 0; l < 4; l++) {
-        const hn = o.holds[l];
-        if (!hn) continue;
-        o.pr[l] = Math.max(o.pr[l], .6); o.fl[l] = Math.max(o.fl[l], .4);
-        if (tj >= hn.t + hn.dur) {
-          hn.st = 2; o.holds[l] = null; o.fl[l] = .85;
-          autoBurst(o.x0 + (l + .5) * L.lw, L.ry, l);
+      if (o.remote) {
+        while (o.ni < o.notes.length && o.notes[o.ni].t < tj - OKW - 180) {
+          const n = o.notes[o.ni++];
+          if (!n.st) n.st = -1;
+        }
+        for (let l = 0; l < 4; l++) {
+          if (o.heldKey && o.heldKey[l]) o.pr[l] = Math.max(o.pr[l], .7);
+          const hn = o.holds[l];
+          if (!hn) continue;
+          o.pr[l] = Math.max(o.pr[l], .6); o.fl[l] = Math.max(o.fl[l], .4);
+          if (tj >= hn.t + hn.dur + 220) { hn.st = 2; o.holds[l] = null }
+        }
+      } else {
+        while (o.ni < o.notes.length && o.notes[o.ni].t <= tj) {
+          const n = o.notes[o.ni++];
+          if (n.st) continue;
+          o.pr[n.l] = 1; o.fl[n.l] = .85;
+          if (n.dur > 0) { n.st = 1; o.holds[n.l] = n }
+          else { n.st = 2; if (o.lw > 0) autoBurst(o.x0 + (n.l + .5) * o.lw, L.ry, n.l, o.lw) }
+        }
+        for (let l = 0; l < 4; l++) {
+          const hn = o.holds[l];
+          if (!hn) continue;
+          o.pr[l] = Math.max(o.pr[l], .6); o.fl[l] = Math.max(o.fl[l], .4);
+          if (tj >= hn.t + hn.dur) {
+            hn.st = 2; o.holds[l] = null; o.fl[l] = .85;
+            if (o.lw > 0) autoBurst(o.x0 + (l + .5) * o.lw, L.ry, l, o.lw);
+          }
         }
       }
     }
@@ -879,20 +1332,26 @@ function drawGame() {
   pulseV = Math.max(0, pulseV - s * 3.5); B.style.setProperty('--pu', Math.min(1, pul * .5 + pulseV).toFixed(3));
   $('#prog').style.transform = `scaleX(${Math.min(1, G.t / G.end)})`;
   G.ds += (G.score - G.ds) * Math.min(1, s * 10); const sc = Math.round(G.ds).toLocaleString(); if ($('#sc').textContent !== sc) $('#sc').textContent = sc;
-  const tot = G.p + G.o + G.m; $('#ac').textContent = (tot ? (G.p + G.o * .5) / tot * 100 : 100).toFixed(1) + '%';
+  const tot = G.p + G.o + G.m, accPct = tot ? (G.p + G.o * .5) / tot * 100 : 100;
+  $('#ac').textContent = accPct.toFixed(1) + '%';
+  if (G.other && G.other.remote && performance.now() - mp.lastSyncAt > 180) {
+    mp.lastSyncAt = performance.now();
+    mpSend({ type: 'mp_state', score: G.score, combo: G.combo, acc: accPct });
+  }
   c.save(); shake *= Math.exp(-s * 14); c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
   const vs = variants(G.s);
-  if (G.other) {
+  if (G.other && G.other.lw > 0) {
     drawBoard(c, {
-      x0: G.other.x0, lw: L.lw, ry: L.ry, dir: L.dir, D: L.D,
+      x0: G.other.x0, lw: G.other.lw, ry: L.ry, dir: L.dir, D: L.D,
       notes: G.other.notes, ni: G.other.ni, holds: G.other.holds, pr: G.other.pr, fl: G.other.fl,
-      e, s, h, tj, approach, pul, isAuto: true, label: `AUTO · ${G.other.name.toUpperCase()}`
+      e, s, h, tj, approach, pul, isAuto: true,
+      label: G.other.remote ? `${G.other.name.toUpperCase()} · ${G.other.varName.toUpperCase()}` : `AUTO · ${G.other.name.toUpperCase()}`
     });
   }
   drawBoard(c, {
     x0: L.x0, lw: L.lw, ry: L.ry, dir: L.dir, D: L.D,
     notes: G.notes, ni: G.ni, holds: G.holds, pr: G.pr, fl: G.fl,
-    e, s, h, tj, approach, pul, isAuto: false, label: G.other ? `YOU · ${vs[G.vi].name.toUpperCase()}` : ''
+    e, s, h, tj, approach, pul, isAuto: false, label: G.other && G.other.remote ? `YOU · ${vs[G.vi].name.toUpperCase()}` : ''
   });
   const rr = L.lw * .3;
   c.globalAlpha = 1; c.globalCompositeOperation = 'lighter';
@@ -910,32 +1369,48 @@ function drawGame() {
 /* ---------- finish / results ---------- */
 function finish() {
   if (G.state === 'end') return; const g = G; g.state = 'end'; g.notes.forEach(n => { if (!n.st) { n.st = -1; g.m++ } });
+  if (g.other && g.other.remote) {
+    const tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1;
+    const rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
+    mpSend({ type: 'mp_finish', score: g.score, acc, rank, p: g.p, o: g.o, m: g.m, max: g.max, varName: g.other.varName });
+  }
   soundCue('finish');
   const f = setInterval(() => { vid.volume = Math.max(0, vid.volume - .05); if (!vid.volume) { vid.pause(); clearInterval(f) } }, 50);
   setTimeout(() => G === g && results(), 900);
 }
 function results() {
-  const g = G, tot = g.p + g.o + g.m, acc = (g.p + g.o * .5) / tot, rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
+  const g = G, tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1, rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
   const rc = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' }[rank], pb = best[bestKey(g.s, g.vi)], nb = !pb || g.score > pb.score;
   if (nb) { best[bestKey(g.s, g.vi)] = { score: g.score, rank }; save() }
   const bins = Array(11).fill(0); g.errs.forEach(e => bins[Math.max(0, Math.min(10, Math.round(e / OKW * 5) + 5))]++); const mx = Math.max(1, ...bins);
   const rows = [['perfect', g.p], ['ok', g.o], ['missed', g.m], ['max combo', g.max], ['accuracy', (acc * 100).toFixed(2) + '%'], ['score', g.score]];
+  const isMp = !!(g.other && g.other.remote);
   $('#results').innerHTML = `<div class="rwrap"><div class="rk" style="color:${rc};text-shadow:0 0 80px ${rc}66">${rank}</div><div class="rs">
   <h4>${g.s.title}${varLabel(g.s, g.vi)}<em>${g.m === 0 ? 'FULL COMBO' : ''}${nb ? ' NEW BEST' : ''}</em></h4>
   ${rows.map((r, i) => `<div class="row" style="animation-delay:${.5 + i * .09}s"><span>${r[0]}</span><b data-n="${typeof r[1] === 'number' ? r[1] : ''}">${r[1]}</b></div>`).join('')}
+  ${isMp ? '<div id="mpResultsBox" class="mpResults"></div>' : ''}
   <div class="hist">${bins.map((v, i) => `<i class="${i === 5 ? 'c' : ''}" style="height:${Math.max(4, v / mx * 100)}%;animation-delay:${1.1 + i * .04}s"></i>`).join('')}</div>
   <div class="row" style="border:0;animation-delay:1.5s"><span>early</span><span>late</span></div>
-  <div class="btns"><button id="rt">retry</button><button id="bk">crate</button></div></div></div>`;
+  <div class="btns">${isMp ? '' : '<button id="rt">retry</button>'}<button id="bk">crate</button></div></div></div>`;
+  if (isMp) renderMpResultsBanner();
   $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; const t0 = performance.now() + 500; const tick = now => { const q = Math.max(0, Math.min(1, (now - t0) / 1100)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
-  $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi) }); $('#bk').onclick = () => wipe(() => { $('#results').classList.remove('on'); home() });
+  if ($('#rt')) $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi) });
+  $('#bk').onclick = () => wipe(() => { $('#results').classList.remove('on'); home() });
   show('game', 'results'); pulseV = 1; shake = 12;
 }
 
 /* ---------- pause ---------- */
 function togglePause(fromButton = false) {
   if (!G) return;
-  if (G.state === 'play') { G.state = 'pause'; vid.pause(); $('#pause').classList.add('on'); uiSound('confirm') }
-  else if (G.state === 'pause') { if (!fromButton) uiSound('back'); G.state = 'play'; vid.play().catch(() => {}); $('#pause').classList.remove('on') }
+  const isMp = !!(G.other && G.other.remote);
+  if (G.state === 'play') {
+    if (!isMp) { G.state = 'pause'; vid.pause(); }
+    $('#pause').classList.add('on'); uiSound('confirm');
+  } else if ($('#pause').classList.contains('on')) {
+    if (!fromButton) uiSound('back');
+    if (!isMp) { G.state = 'play'; vid.play().catch(() => {}); }
+    $('#pause').classList.remove('on');
+  }
 }
 $('#resume').onclick = () => togglePause(true); $('#quit').onclick = () => wipe(() => { $('#pause').classList.remove('on'); home() });
 
@@ -945,7 +1420,10 @@ function syncLaneHeld(lane) {
   if (!G) return;
   const down = keyboardLanesDown.has(lane) || [...touchPointers.values()].includes(lane), wasDown = G.hd[lane] > 0;
   G.hd[lane] = down ? 1 : 0;
-  if (wasDown && !down) endHold(lane);
+  if (wasDown && !down) {
+    if (G.other && G.other.remote) mpSend({ type: 'mp_key', l: lane, down: false });
+    endHold(lane);
+  }
 }
 function pointerLane(e) {
   const rect = $('#game').getBoundingClientRect(), gameX = e.clientX - rect.left;
@@ -953,9 +1431,9 @@ function pointerLane(e) {
 }
 $('#game').addEventListener('pointerdown', e => {
   if (mode !== 'game' || !G || G.state !== 'play') return;
-  if (G.other) {
+  if (G.other && G.other.lw > 0) {
     const gameX = e.clientX - $('#game').getBoundingClientRect().left;
-    if (gameX >= G.other.x0 && gameX <= G.other.x0 + L.lw * 4) return;
+    if (gameX >= G.other.x0 && gameX <= G.other.x0 + G.other.lw * 4) return;
   }
   e.preventDefault();
   try { $('#game').setPointerCapture(e.pointerId) } catch (error) {}
@@ -1098,6 +1576,8 @@ addEventListener('keydown', e => {
     }
   }
   if ($('#settings').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeSet() } return }
+  if ($('#mpModal').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeMpModal() } return }
+  if ($('#mpReady').classList.contains('on')) { if (k === 'escape') { uiSound('back'); $('#cancelMpReady').click() } return }
   if (mode === 'home') {
     if (k === 'enter' && document.activeElement.matches('#list li[data-i]')) { e.preventDefault(); document.activeElement.click() }
     else if (k === 'enter' && document.activeElement === document.body) { e.preventDefault(); $('#list li[data-i]')?.focus() }

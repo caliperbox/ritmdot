@@ -14,8 +14,11 @@ background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' 
 /* home */
 #home{display:grid;grid-template-columns:minmax(380px,45%) 1fr;background:linear-gradient(90deg,rgba(15,12,11,.94) 30%,rgba(15,12,11,.35))}
 .left{display:flex;flex-direction:column;padding:5vh 3vw 3vh 4vw;min-height:0}
+.topRow{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 h1{font:800 clamp(72px,12vw,180px)/.78 var(--d);letter-spacing:-.06em;margin-left:-.04em}
 h1 i{color:var(--red);font-style:normal}
+#mpBadge{padding:7px 14px;border:1px solid var(--red);border-radius:99px;background:rgba(255,74,28,.14);color:var(--bone);font:500 11px var(--m);letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;transition:transform .25s var(--ez),background .25s}
+#mpBadge:hover{background:var(--red);color:var(--ink);transform:scale(1.04)}
 .search{display:flex;gap:12px;margin:4vh 0 2vh;padding-bottom:10px;border-bottom:1px solid var(--mute);transition:border-color .3s}
 .search:focus-within{border-color:var(--red)}.search span{color:var(--red)}
 .search input{flex:1;background:none;border:0;outline:0;color:var(--bone);font:inherit;font-size:16px}
@@ -28,7 +31,7 @@ h1 i{color:var(--red);font-style:normal}
 #list small{opacity:.6;font-size:12px}
 .pips{display:inline-flex;gap:3px}.pips i{width:6px;height:15px;border:1px solid currentColor;opacity:.4}.pips i.on{background:var(--red);border-color:var(--red);opacity:1}
 .none{padding:20px;color:var(--mute);cursor:default!important}
-footer{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;padding-top:2vh}
+footer{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;color:var(--mute);font-size:12px;padding-top:2vh}
 footer button:hover{color:var(--red)}
 .right{position:relative}
 #info{position:absolute;left:4vw;bottom:6vh}
@@ -49,6 +52,8 @@ footer button:hover{color:var(--red)}
 #cb{font:800 clamp(80px,11vw,170px)/.9 var(--d);letter-spacing:-.06em;color:transparent;-webkit-text-stroke:2px var(--bone)}
 #hr{position:absolute;right:5vw;top:5vh;text-align:right}
 #sc{font:800 clamp(40px,5vw,70px)/1 var(--d);font-variant-numeric:tabular-nums;letter-spacing:-.04em}#ac{color:var(--mute);margin-top:4px}
+#mpHud{margin-top:10px;padding-top:8px;border-top:1px solid rgba(239,228,208,.2);color:var(--bone);font-size:12px;letter-spacing:.08em}
+#mpHud small{display:block;color:var(--mute);font-size:10px;letter-spacing:.16em;text-transform:uppercase}
 #ttl{position:absolute;left:5vw;bottom:4vh;color:var(--mute);letter-spacing:.22em;text-transform:uppercase;font-size:12px}
 #count{position:absolute;inset:0;display:grid;place-items:center;font:800 28vw/1 var(--d);pointer-events:none;letter-spacing:-.06em}
 #count.n{animation:cnt .68s var(--ez) both}#count.go{color:var(--red)}
@@ -70,11 +75,36 @@ footer button:hover{color:var(--red)}
 /* overlays */
 .ov{background:rgba(10,8,7,.82);backdrop-filter:blur(16px);display:grid;place-items:center;z-index:20}
 .box{display:flex;flex-direction:column;gap:12px;align-items:flex-start;min-width:300px}
-.box.wide{min-width:min(520px,88vw)}
+.box.wide{min-width:min(540px,88vw)}
 .box h2{font:800 56px/1 var(--d);letter-spacing:-.04em;margin-bottom:10px}
-.box>button,.btns button{font:800 20px var(--d);padding:6px 0;border-bottom:2px solid transparent;transition:.25s var(--ez)}
-.box>button:hover,.btns button:hover{color:var(--red);transform:translateX(10px)}
+.box>button,.btns button,.recordActions button{font:800 20px var(--d);padding:6px 0;border-bottom:2px solid transparent;transition:.25s var(--ez)}
+.box>button:hover,.btns button:hover,.recordActions button:hover{color:var(--red);transform:translateX(10px)}
 .lbl{color:var(--mute);margin-top:10px;font-size:12px;letter-spacing:.14em;text-transform:uppercase}
+/* multiplayer */
+#mpSetupView,#mpLobbyView{width:100%;display:flex;flex-direction:column;gap:14px}
+.mpCols{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:100%;margin-top:6px}
+.mpPanel,.mpCard{display:flex;flex-direction:column;gap:10px;padding:16px;border:1px solid rgba(239,228,208,.18);background:rgba(15,12,11,.65)}
+.mpPrimaryBtn{align-self:flex-start;margin-top:4px;padding:9px 18px!important;border-radius:99px;background:var(--red);color:var(--ink);font:800 16px var(--d)!important}
+.mpPrimaryBtn:hover{transform:scale(1.05)!important;color:var(--ink)!important}
+.mpCodeInput{text-transform:uppercase;letter-spacing:.24em;font:800 20px var(--d)}
+.mpCodeBox{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border:1px solid var(--red);background:rgba(255,74,28,.08)}
+.mpCode{display:block;font:800 38px/1 var(--d);letter-spacing:.18em;color:var(--bone);margin-top:4px}
+.mpRoster{display:grid;gap:8px}
+.mpMember{display:grid;grid-template-columns:10px 1fr auto;align-items:center;gap:12px;padding:10px 14px;border:1px solid rgba(239,228,208,.14)}
+.mpMember small{color:var(--mute);font-size:11px;letter-spacing:.14em}
+.mpDot{width:8px;height:8px;border-radius:50%;background:var(--mute)}
+.mpDot.on{background:#4fe3b0;box-shadow:0 0 12px #4fe3b0}
+.mpPlayers{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:100%}
+.mpCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mpCardHead strong{font:800 20px var(--d)}
+.mpCard .vars{margin:6px 0 0;max-width:none}
+.mpPeerVar{font:800 22px var(--d);color:var(--bone);margin-top:6px}
+.vtag.ready{border-color:#4fe3b0;color:#4fe3b0;opacity:1}
+.mpResults{margin-top:14px;padding:12px 14px;border:1px solid rgba(239,228,208,.22);background:rgba(239,228,208,.04);animation:up .6s var(--ez) 1.35s both}
+.mpResultsHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font:800 16px var(--d);letter-spacing:.04em}
+.mpResultsHead em{font-style:normal;color:var(--red);font-size:12px;letter-spacing:.16em}
+.mpResultsSub{display:flex;justify-content:space-between;color:var(--mute);font-size:12px}
+/* keys & inputs */
 #keys{display:flex;gap:12px}
 .k{width:78px;height:78px;border:2px solid var(--c);font:800 30px var(--d);transition:.25s var(--ez)}
 .k:hover{background:var(--c);color:var(--ink);transform:translateY(-4px)}.k.w{background:var(--c);color:var(--ink);animation:bl .6s infinite alternate}
@@ -143,6 +173,7 @@ select.textInput{font:inherit}
 @media(max-width:600px){
   .box,.box.wide{min-width:0;width:92vw;max-height:92dvh;overflow:auto;padding:4vw}
   .box h2{font-size:42px}
+  .mpCols,.mpPlayers{grid-template-columns:1fr}
   #keys{gap:7px;width:100%}
   .k{width:min(18vw,68px);height:min(18vw,68px)}
   #songCode{width:100%}
