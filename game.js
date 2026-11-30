@@ -1,10 +1,107 @@
 ﻿(() => {
 const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), B = document.body;
 const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], PW = 80, OKW = 160, APP = 1250;
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15 }, JSON.parse(localStorage.ritmCfg || '{}'));
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], vol: .8, dim: .35, off: 0, speed: 1.15, down: false, vars: {} }, JSON.parse(localStorage.ritmCfg || '{}'));
 const best = JSON.parse(localStorage.ritmBest || '{}');
 const save = () => { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) };
 const ease = p => 1 - Math.pow(1 - p, 3), pad = n => String(n).padStart(2, '0');
+const RITM_PATCHED = true;
+const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4' };
+const cleanText = x => String(x == null ? '' : x).replace(/[<>&"'`\\]/g, '').trim().slice(0, 60);
+const isLink = u => /^https?:\/\//i.test(u);
+
+// ---------- variations ----------
+const variants = s => s.variations && s.variations.length ? s.variations : [{ name: 'Main', chart: s.chart }];
+const varIdx = s => Math.min(Math.max(0, cfg.vars[s.id] | 0), variants(s).length - 1);
+const varLabel = (s, i) => variants(s).length > 1 ? ` (${variants(s)[i].name})` : '';
+const bestKey = (s, i) => i ? `${s.id}#${i}` : s.id;
+const vtag = s => variants(s).length > 1 ? `<span class="vtag">${variants(s)[varIdx(s)].name}</span>` : '';
+const varChips = s => {
+  const vs = variants(s);
+  return vs.length > 1 ? `<div class="vars">${vs.map((v, i) => `<button class="var${i === varIdx(s) ? ' on' : ''}" data-v="${i}">${v.name}</button>`).join('')}</div>` : '';
+};
+function syncVtag() {
+  const row = $('#list').children[si], tag = row && row.querySelector('.vtag');
+  if (tag && sel) tag.textContent = variants(sel)[varIdx(sel)].name;
+}
+function cycleVar() {
+  if (!sel || variants(sel).length < 2) return;
+  cfg.vars[sel.id] = (varIdx(sel) + 1) % variants(sel).length; save(); syncVtag(); pick(si);
+}
+
+// ---------- robust video loading (local files and direct video links) ----------
+let vLoad = null;
+function loadSrc(u) {
+  if (isLink(u)) vid.crossOrigin = 'anonymous'; else vid.removeAttribute('crossorigin');
+  vid.src = u;
+}
+function videoNames(s) {
+  if (isLink(s.video)) return [s.video];
+  const enc = n => n.split('/').map(encodeURIComponent).join('/');
+  return [...new Set([`vids/${enc(s.video)}`, `vids/${s.video}`, `vids/${enc(s.video.toLowerCase())}`])];
+}
+function setVideo(s, onFail) {
+  const custom = videoUrls.get(s.id);
+  if (custom) {
+    vLoad = { id: s.id, custom: true, done: false, busy: false };
+    if (onFail) vLoad.onFail = onFail;
+    if (vid.getAttribute('src') !== custom) loadSrc(custom);
+    return;
+  }
+  if (!vLoad || vLoad.id !== s.id || vLoad.done || vLoad.custom) {
+    vLoad = { id: s.id, list: videoNames(s), i: 0, blob: false, busy: false, done: false };
+    loadSrc(vLoad.list[0]);
+  }
+  if (onFail) vLoad.onFail = onFail;
+}
+function failVideo(v, code, error) {
+  v.done = true;
+  const reasons = { 1: 'loading aborted', 2: 'network error', 3: 'cannot decode this video', 4: 'file missing or format/codec unsupported' };
+  let detail = (reasons[code] || 'unknown error') + (error ? `, ${error.message}` : '');
+  if (v.list && isLink(v.list[0])) detail += '. The link must be a direct video file and its host must allow CORS';
+  console.error(`Could not load video "${v.list ? v.list[0] : ''}": ${detail}`);
+  if (v.onFail) v.onFail(detail);
+}
+vid.addEventListener('error', () => {
+  const v = vLoad; if (!v || v.custom || v.done || v.busy) return;
+  const code = vid.error ? vid.error.code : 0, swap = () => { if (mode === 'home') { vid.loop = true; vid.play().catch(() => {}) } };
+  if (v.i + 1 < v.list.length) { loadSrc(v.list[++v.i]); swap(); return }
+  if (v.blob) { failVideo(v, code); return }
+  v.blob = true; v.busy = true;
+  fetch(v.list[0]).then(r => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.blob() }).then(b => {
+    if (vLoad !== v) return;
+    v.busy = false;
+    loadSrc(URL.createObjectURL(new Blob([b], { type: MIME[v.list[0].split(/[?#]/)[0].split('.').pop().toLowerCase()] || b.type })));
+    swap();
+  }).catch(error => { if (vLoad === v) { v.busy = false; failVideo(v, code, error) } });
+});
+function startVideo(g, tries = 0) {
+  if (G !== g) return;
+  if (vLoad && vLoad.busy && tries < 300) {
+    $('#ttl').textContent = `${g.s.title} - loading video...`;
+    setTimeout(() => startVideo(g, tries + 1), 100); return;
+  }
+  if (vLoad && vLoad.done) { g.vok = false; g.state = 'play'; return }
+  vid.pause(); vid.muted = true; vid.volume = cfg.vol;
+  try { vid.currentTime = 0 } catch (e) {}
+  if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
+  vid.play().then(() => {
+    if (G !== g) return;
+    g.state = 'play'; vid.muted = false;
+    $('#ttl').textContent = `${g.s.title} — ${g.s.artist}${varLabel(g.s, g.vi)}`;
+  }).catch(error => {
+    if (G !== g) return;
+    if (error && error.name === 'NotAllowedError') {
+      $('#ttl').textContent = `${g.s.title} — TAP OR PRESS ANY KEY TO START`;
+      const go = () => { removeEventListener('pointerdown', go, true); removeEventListener('keydown', go, true); startVideo(g) };
+      addEventListener('pointerdown', go, true); addEventListener('keydown', go, true);
+      return;
+    }
+    if (vLoad && !vLoad.done && tries < 20) { setTimeout(() => startVideo(g, tries + 1), 250); return }
+    g.vok = false; g.state = 'play';
+    console.error('Could not start song video:', error);
+  });
+}
 let mode = 'home', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, calibrationRun = null, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0;
 const videoUrls = new Map();
 const HOLD_RECORD_MIN = .18;
@@ -112,48 +209,225 @@ function wipe(fn) { const w = $('#wipe'); w.className = 'in'; setTimeout(() => {
 function renderList() {
   const q = $('#q').value.trim().toLowerCase();
   view = S.filter(s => (s.title + ' ' + s.artist).toLowerCase().includes(q));
-  $('#list').innerHTML = view.length ? view.map((s, i) => `<li data-i="${i}" tabindex="0"><b>${pad(i + 1)}</b><div><strong>${s.title}</strong><small>${s.artist} · ${s.bpm} BPM</small></div><span class="pips">${[0, 1, 2, 3, 4].map(k => `<i class="${k < s.difficulty ? 'on' : ''}"></i>`).join('')}</span></li>`).join('') : '<li class="none">nothing in the crate.</li>';
+  $('#list').innerHTML = view.length ? view.map((s, i) => `<li data-i="${i}" tabindex="0"><b>${pad(i + 1)}</b><div><strong>${s.title}</strong><small>${s.artist} · ${s.bpm} BPM</small>${vtag(s)}</div><span class="pips">${[0, 1, 2, 3, 4].map(k => `<i class="${k < s.difficulty ? 'on' : ''}"></i>`).join('')}</span></li>`).join('') : '<li class="none">nothing in the crate.</li>';
   if (view.length) pick(0); else { sel = null; $('#info').innerHTML = '' }
 }
 function pick(i) {
   if (!view.length) return; si = (i + view.length) % view.length; sel = view[si];
   [...$('#list').children].forEach((e, j) => e.classList.toggle('sel', j === si));
   $('#list').children[si].scrollIntoView({ block: 'center', behavior: 'smooth' });
-  const b = best[sel.id];
-  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} bpm</p><div><button class="go" id="play">play <span>▸</span></button>${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
-  $('#play').onclick = play; clearTimeout(pt); pt = setTimeout(preview, 260);
+  const b = best[bestKey(sel, varIdx(sel))];
+  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} bpm</p>${varChips(sel)}<div><button class="go" id="play">play <span>▸</span></button>${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
+  $('#play').onclick = play;
+  $('#info').querySelectorAll('.var').forEach(btn => btn.onclick = () => {
+    const n = btn.dataset.v; cfg.vars[sel.id] = +n; save(); syncVtag(); pick(si);
+    const again = $(`#info .var[data-v="${n}"]`); if (again) again.focus();
+  });
+  clearTimeout(pt); pt = setTimeout(preview, 260);
 }
 function preview() {
   if (mode !== 'home' || !sel) return;
-  const src = videoSource(sel);
-  if (vid.getAttribute('src') !== src) vid.src = src;
+  setVideo(sel, detail => {
+    if (mode !== 'home') return;
+    const hint = location.protocol === 'file:' ? 'Run the app on a local server; file:// may block video.' : 'Check the vids/ file name (exact case), and re-encode to H.264/AAC mp4 if other devices cannot play it.';
+    $('#info').insertAdjacentHTML('beforeend', `<p class="recordError">Video could not load (${detail}). ${hint}</p>`);
+  });
   vid.loop = true; vid.muted = !mediaUnlocked; vid.volume = cfg.vol * .55;
-  vid.onerror = () => {
-    if (mode === 'home') {
-      const hint = location.protocol === 'file:' ? 'Run the app on a local server; file:// may block video.' : 'Check vids/ and use a browser-supported format.';
-      $('#info').insertAdjacentHTML('beforeend', `<p class="recordError">Video could not load. ${hint}</p>`);
-      console.error(`Could not load preview video: ${vid.currentSrc}`);
-    }
-  };
+  vid.onerror = null;
   vid.onloadedmetadata = () => { vid.currentTime = sel.preview < vid.duration - 8 ? sel.preview : 0 };
   vid.play().catch(() => {});
 }
 $('#q').oninput = renderList;
-$('#list').onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; +li.dataset.i === si ? play() : pick(+li.dataset.i) };
+$('#list').onclick = e => {
+  if (e.target.closest('.vtag')) { const row = e.target.closest('li[data-i]'); if (+row.dataset.i !== si) pick(+row.dataset.i); cycleVar(); return }
+  const li = e.target.closest('li[data-i]'); if (!li) return; +li.dataset.i === si ? play() : pick(+li.dataset.i) };
 function play() { if (!sel || mode !== 'home') return;
   // Start media in the user's tap gesture so mobile browsers allow audible playback after the count-in.
-  const src = videoSource(sel); if (vid.getAttribute('src') !== src) vid.src = src;
+  setVideo(sel); if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
   vid.muted = true; vid.volume = cfg.vol; vid.play().catch(error => console.error('Could not start song video:', error));
   mode = 'wait'; wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel) })
 }
 function home() { G = null; mode = 'home'; B.className = 'home'; show('home'); preview() }
 
 /* ---------- chart recorder ---------- */
+// ---------- chart import: .fnfc, FNF .json (classic / Psych / v-slice), osu!mania .osu / .osz ----------
+let importData = null;
+async function unzip(buf) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf), td = new TextDecoder(), out = {};
+  let e = u8.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('That file is not a valid zip archive.');
+  let p = dv.getUint32(e + 16, true);
+  for (let i = 0, count = dv.getUint16(e + 10, true); i < count && dv.getUint32(p, true) === 0x02014b50; i++) {
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true), nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true), local = dv.getUint32(p + 42, true);
+    const name = td.decode(u8.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith('/')) continue;
+    const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true), raw = u8.subarray(start, start + size);
+    out[name] = async () => {
+      if (method === 0) return raw;
+      if (method !== 8) throw new Error(`Unsupported zip compression in ${name}.`);
+      if (typeof DecompressionStream !== 'function') throw new Error('This browser cannot unzip files. Please update it.');
+      return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    };
+  }
+  return out;
+}
+const textOf = u8 => new TextDecoder().decode(u8);
+function vsliceSets(chart, meta, base) {
+  const sets = {}, all = chart.notes || {};
+  for (const diff of Object.keys(all)) {
+    const bf = [], enemy = [];
+    for (const n of all[diff]) { const d = n.d | 0; if (d < 0) continue; (d % 8 < 4 ? bf : enemy).push([+n.t, d % 4, +n.l || 0]) }
+    sets[diff] = [{ name: 'BF', notes: bf }, { name: 'Enemy', notes: enemy }];
+  }
+  const change = meta && meta.timeChanges && meta.timeChanges[0];
+  return { title: (meta && meta.songName) || base, artist: (meta && meta.artist) || '', bpm: (change && change.bpm) || 120, sets };
+}
+function classicSets(json, base) {
+  const song = json.song && typeof json.song === 'object' ? json.song : json;
+  if (!Array.isArray(song.notes)) throw new Error('This .json is not a Friday Night Funkin chart.');
+  const bf = [], enemy = [];
+  for (const section of song.notes) for (const n of section.sectionNotes || []) {
+    const d = n[1] | 0; if (d < 0) continue;
+    ((d % 8 < 4) === !!section.mustHitSection ? bf : enemy).push([+n[0], d % 4, Math.max(0, +n[2] || 0)]);
+  }
+  return { title: typeof song.song === 'string' ? song.song : base, artist: '', bpm: song.bpm || 120, sets: { default: [{ name: 'BF', notes: bf }, { name: 'Enemy', notes: enemy }] } };
+}
+function osuMap(text) {
+  const info = {}, hits = [], points = []; let section = '';
+  for (let line of text.split(/\r?\n/)) {
+    line = line.trim(); if (!line || line.startsWith('//')) continue;
+    if (line[0] === '[') { section = line.slice(1, line.indexOf(']')); continue }
+    if (section === 'HitObjects') hits.push(line);
+    else if (section === 'TimingPoints') points.push(line);
+    else { const i = line.indexOf(':'); if (i > 0) info[line.slice(0, i).trim()] = line.slice(i + 1).trim() }
+  }
+  if (info.Mode !== '3') throw new Error('Only osu!mania maps (mode 3) can be imported.');
+  const keys = Math.max(1, Math.round(+info.CircleSize || 4)), notes = [];
+  for (const line of hits) {
+    const p = line.split(','), x = +p[0], t = +p[2], type = +p[3];
+    if (!(t >= 0)) continue;
+    const col = Math.max(0, Math.min(keys - 1, Math.floor(x * keys / 512))), end = type & 128 ? parseFloat(p[5]) : 0;
+    notes.push([t, Math.floor(col * 4 / keys), end > t ? end - t : 0]);
+  }
+  const red = points.map(l => l.split(',')).find(p => (p[6] === undefined || p[6].trim() === '1') && +p[1] > 0);
+  return { title: info.Title, artist: info.Artist, version: info.Version, audio: info.AudioFilename, bpm: red ? Math.round(60000 / +red[1] * 100) / 100 : 120, notes };
+}
+async function osuResult(maps, base, zip, names) {
+  const first = maps[0], used = new Set();
+  const list = maps.map((m, i) => { let name = cleanText(m.version) || (i ? `Variation ${i + 1}` : 'Main'); while (used.has(name)) name += '+'; used.add(name); return { name, notes: m.notes } });
+  let audio = null;
+  if (zip) {
+    const want = (first.audio || '').toLowerCase(), key = names.find(n => n.toLowerCase().split('/').pop() === want);
+    if (key) audio = new File([await zip[key]()], key.split('/').pop(), { type: MIME[key.split('.').pop().toLowerCase()] || 'audio/mpeg' });
+  }
+  return { title: first.title || base, artist: first.artist || '', bpm: first.bpm, sets: { default: list }, audio };
+}
+async function parseChartFile(file) {
+  const ext = file.name.split('.').pop().toLowerCase(), base = file.name.replace(/\.[^.]+$/, '');
+  if (ext === 'json') {
+    const json = JSON.parse(textOf(await file.arrayBuffer()));
+    if (json.notes && !Array.isArray(json.notes) && typeof json.notes === 'object') return vsliceSets(json, null, base.replace(/-chart.*$/i, ''));
+    if (json.timeChanges && !json.notes) throw new Error('That looks like a metadata file. Import the chart (.fnfc or *-chart.json) instead.');
+    return classicSets(json, base);
+  }
+  if (ext === 'osu') return osuResult([osuMap(textOf(await file.arrayBuffer()))], base, null, []);
+  if (ext === 'fnfc' || ext === 'osz' || ext === 'zip') {
+    const zip = await unzip(await file.arrayBuffer()), names = Object.keys(zip), osus = names.filter(n => /\.osu$/i.test(n));
+    if (osus.length) {
+      const maps = [];
+      for (const n of osus) { try { maps.push(osuMap(textOf(await zip[n]()))) } catch (error) { console.error(`Skipped ${n}:`, error) } }
+      if (!maps.length) throw new Error('No osu!mania maps found in that archive.');
+      return osuResult(maps, base, zip, names);
+    }
+    const chartName = names.find(n => /-chart\.json$/i.test(n)) || names.find(n => /chart[^/]*\.json$/i.test(n));
+    if (!chartName) throw new Error('No chart .json found inside that archive.');
+    const metaName = names.find(n => /-metadata\.json$/i.test(n)) || names.find(n => /metadata[^/]*\.json$/i.test(n));
+    const read = async n => JSON.parse(textOf(await zip[n]()));
+    return vsliceSets(await read(chartName), metaName ? await read(metaName) : null, base);
+  }
+  throw new Error('Unsupported file type. Use .fnfc, .json, .osu or .osz.');
+}
+function toBeats(notes, bpm) {
+  const k = bpm / 60000, last = [-1e9, -1e9, -1e9, -1e9], out = [];
+  for (const [t, lane, len] of notes.slice().sort((a, b) => a[0] - b[0])) {
+    if (!(t >= 0) || t - last[lane] < 15) continue;
+    const hold = len >= 90;
+    last[lane] = hold ? t + len : t;
+    out.push(hold ? [+(t * k).toFixed(3), lane, +(len * k).toFixed(3)] : [+(t * k).toFixed(3), lane]);
+  }
+  return out;
+}
+function rateChart(chart, bpm) {
+  if (!chart.length) return 1;
+  const nps = chart.length / Math.max(10, chart[chart.length - 1][0] * 60 / bpm);
+  return nps < 2 ? 1 : nps < 3.5 ? 2 : nps < 5 ? 3 : nps < 7 ? 4 : 5;
+}
+function songJs(s) {
+  return `(window.RITM = window.RITM || { songs: [] }).songs.push({\n` +
+    `  id: ${JSON.stringify(s.id)}, title: ${JSON.stringify(s.title)}, artist: ${JSON.stringify(s.artist)},\n` +
+    `  bpm: ${s.bpm}, offset: 0, difficulty: ${s.difficulty}, preview: 0,\n` +
+    `  video: ${JSON.stringify(s.video)}, color: ${JSON.stringify(s.color)}, ${s.variations ? `variations: ${JSON.stringify(s.variations)}` : `chart: ${JSON.stringify(s.chart)}`}\n` +
+    `});`;
+}
+function showImpInfo() {
+  const d = importData; if (!d) return;
+  const set = d.sets[Object.keys(d.sets)[+$('#impDiff').value]] || [];
+  $('#impInfo').textContent = 'Variations: ' + set.map(v => `${v.name} (${v.notes.length} notes)`).join(', ');
+}
+function openImporter() {
+  mode = 'recordSetup'; recording = null; importData = null; vid.pause();
+  $('#impFile').value = ''; $('#impMedia').value = ''; $('#impLink').value = ''; $('#impError').textContent = ''; $('#impFields').hidden = true; $('#impMediaNote').textContent = '';
+  $('#recordSetup').hidden = true; $('#recordStage').hidden = true; $('#recordChoice').hidden = true; $('#recordExport').hidden = true; $('#importSetup').hidden = false;
+  show('recorder');
+}
+$('#importSong').onclick = openImporter;
+$('#cancelImport').onclick = () => closeRecorder();
+$('#impDiff').onchange = showImpInfo;
+$('#impFile').onchange = async () => {
+  const file = $('#impFile').files[0]; importData = null; $('#impFields').hidden = true; $('#impError').textContent = '';
+  if (!file) return;
+  try {
+    const d = importData = await parseChartFile(file), names = Object.keys(d.sets);
+    $('#impTitle').value = cleanText(d.title) || 'Imported song'; $('#impArtist').value = cleanText(d.artist) || 'Unknown artist'; $('#impBpm').value = Math.round(d.bpm * 100) / 100;
+    $('#impDiff').innerHTML = names.map((name, i) => `<option value="${i}">${cleanText(name)}</option>`).join('');
+    $('#impDiff').value = String(Math.max(0, names.indexOf(['hard', 'normal', 'default'].find(x => names.includes(x)) || names[0])));
+    $('#impMediaNote').textContent = d.audio ? '(optional, audio found in the archive)' : '(required unless you paste a link below)';
+    showImpInfo(); $('#impFields').hidden = false;
+  } catch (error) {
+    $('#impError').textContent = error.message || 'Could not read that chart.';
+    console.error('Chart import failed:', error);
+  }
+};
+$('#runImport').onclick = () => {
+  const d = importData, err = m => { $('#impError').textContent = m };
+  if (!d) return err('Choose a chart file first.');
+  const title = cleanText($('#impTitle').value) || 'Imported song', artist = cleanText($('#impArtist').value) || 'Unknown artist', bpm = Number($('#impBpm').value);
+  if (!Number.isFinite(bpm) || bpm < 1 || bpm > 400) return err('BPM must be between 1 and 400.');
+  const link = $('#impLink').value.trim(), hasLink = isLink(link), media = $('#impMedia').files[0] || d.audio;
+  if (link && !hasLink) return err('The video link must start with http:// or https://');
+  if (!media && !hasLink) return err('Choose the song audio/video file or paste a video link.');
+  const names = Object.keys(d.sets), set = d.sets[names[+$('#impDiff').value]] || d.sets[names[0]];
+  const variations = set.map(v => ({ name: v.name, chart: toBeats(v.notes, bpm) })).filter(v => v.chart.length);
+  if (!variations.length) return err('No playable notes were found in that chart.');
+  const url = media ? URL.createObjectURL(media) : null, id = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'song'}-${Date.now()}`;
+  const song = { id, title, artist, bpm, offset: 0, difficulty: rateChart(variations[0].chart, bpm), preview: 0, video: hasLink ? link : media.name, color: C[S.length % 4] };
+  if (variations.length > 1) song.variations = variations; else song.chart = variations[0].chart;
+  if (url) videoUrls.set(id, url);
+  S.push(song); $('#q').value = ''; renderList();
+  recording = { song, url };
+  $('#songCode').value = songJs(song); $('#copyStatus').textContent = '';
+  const dl = $('#mediaDl'); dl.hidden = !(media && d.audio && media === d.audio && !hasLink);
+  if (!dl.hidden) { dl.href = url; dl.download = media.name }
+  $('#importSetup').hidden = true; $('#recordExport').hidden = false;
+};
+
 function openRecorder() {
   mode = 'recordSetup'; recording = null;
   vid.pause();
   $('#songVideo').value = ''; $('#recordError').textContent = ''; $('#copyStatus').textContent = '';
-  $('#recordSetup').hidden = false; $('#recordStage').hidden = true; $('#recordExport').hidden = true;
+  $('#recordSetup').hidden = false; $('#recordStage').hidden = true; $('#recordExport').hidden = true; $('#recordChoice').hidden = true; $('#importSetup').hidden = true; $('#songLink').value = '';
   show('recorder');
 }
 $('#createSong').onclick = openRecorder;
@@ -165,13 +439,13 @@ $('#startRecord').onclick = () => {
     return;
   }
   const url = URL.createObjectURL(file);
-  const r = recording = { file, url, bpm, title, artist, chart: [], active: false, started: false };
-  vid.pause(); vid.src = url; vid.loop = false; vid.muted = true; vid.volume = cfg.vol;
+  const r = recording = { file, url, bpm, title, artist, chart: [], variations: [], varName: 'Main', link: isLink($('#songLink').value.trim()) ? $('#songLink').value.trim() : '', active: false, started: false };
+  vLoad = null; vid.pause(); loadSrc(url); vid.loop = false; vid.muted = true; vid.volume = cfg.vol;
   vid.onerror = () => {
     if (recording === r) $('#recordStatus').textContent = 'Video could not load. Check its format and browser support.';
     console.error(`Could not load recording video: ${vid.currentSrc}`);
   };
-  $('#recordSetup').hidden = true; $('#recordStage').hidden = false; $('#recordExport').hidden = true;
+  $('#recordSetup').hidden = true; $('#recordStage').hidden = false; $('#recordExport').hidden = true; $('#recordChoice').hidden = true; $('#recordStage h2').textContent = 'play your chart';
   $('#recordLanes').innerHTML = cfg.keys.map((key, lane) => `<button class="recordLane" data-lane="${lane}" style="--c:${C[lane]}">${key.toUpperCase()}</button>`).join('');
   $('#recordCount').textContent = '0 notes recorded'; $('#recordStatus').textContent = 'Starting video…';
   renderRecordedNotes();
@@ -264,18 +538,35 @@ function finishRecording() {
   }
   const r = recording;
   r.active = false; vid.pause(); vid.onended = null;
+  r.variations.push({ name: r.varName, chart: r.chart.slice() });
+  $('#choiceInfo').textContent = `"${r.varName}" saved with ${r.chart.length} note${r.chart.length === 1 ? '' : 's'}. Variations so far: ${r.variations.length}.`;
+  $('#nextVarName').value = `Variation ${r.variations.length + 1}`;
+  $('#recordStage').hidden = true; $('#recordChoice').hidden = false;
+}
+function wrapRecording() {
+  const r = recording; if (!r || !r.variations.length) return;
+  r.active = false;
   const id = `${r.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'song'}-${Date.now()}`;
-  r.song = { id, title: r.title, artist: r.artist, bpm: r.bpm, offset: 0, difficulty: 3, preview: 0, video: r.file.name, color: '#ff4a1c', chart: r.chart.slice() };
-  videoUrls.set(id, r.url); S.push(r.song);
+  r.song = { id, title: r.title, artist: r.artist, bpm: r.bpm, offset: 0, difficulty: 3, preview: 0, video: r.link || r.file.name, color: '#ff4a1c', chart: r.variations[0].chart };
+  if (r.variations.length > 1) r.song.variations = r.variations;
+  videoUrls.set(id, r.url); S.push(r.song); $('#q').value = ''; renderList(); $('#mediaDl').hidden = true;
   const songCode = `(window.RITM = window.RITM || { songs: [] }).songs.push({\n` +
     `  id: ${JSON.stringify(r.song.id)}, title: ${JSON.stringify(r.song.title)}, artist: ${JSON.stringify(r.song.artist)},\n` +
     `  bpm: ${r.song.bpm}, offset: 0, difficulty: ${r.song.difficulty}, preview: 0,\n` +
-    `  video: ${JSON.stringify(r.song.video)}, color: ${JSON.stringify(r.song.color)}, chart: ${JSON.stringify(r.song.chart)}\n` +
+    `  video: ${JSON.stringify(r.song.video)}, color: ${JSON.stringify(r.song.color)}, ${r.song.variations ? `variations: ${JSON.stringify(r.song.variations)}` : `chart: ${JSON.stringify(r.song.chart)}`}\n` +
     `});`;
   $('#songCode').value = songCode;
   $('#recordStage').hidden = true; $('#recordExport').hidden = false;
 };
 $('#stopRecord').onclick = finishRecording;
+$('#newVariation').onclick = () => {
+  const r = recording; if (!r) return;
+  r.varName = cleanText($('#nextVarName').value) || `Variation ${r.variations.length + 1}`;
+  $('#recordChoice').hidden = true; $('#recordStage').hidden = false;
+  $('#recordStage h2').textContent = `play your chart: ${r.varName}`;
+  vid.onended = finishRecording; $('#restartRecord').onclick();
+};
+$('#wrapRecord').onclick = () => { $('#recordChoice').hidden = true; wrapRecording() };
 function closeRecorder() {
   if (recording && !recording.song) URL.revokeObjectURL(recording.url);
   vid.pause(); vid.onended = null; recording = null;
@@ -302,22 +593,20 @@ $('#playRecorded').onclick = () => {
 };
 
 /* ---------- game setup ---------- */
-function setup(s) {
-  const notes = s.chart.map(n => ({ t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t);
-  const g = G = { s, notes, holds: [null, null, null, null], end: Math.max(...notes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
+function setup(s, vi = varIdx(s)) {
+  const notes = variants(s)[vi].chart.map(n => ({ t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t);
+  const g = G = { s, vi, notes, holds: [null, null, null, null], end: Math.max(...notes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
   P = []; vid.loop = false; vid.onloadedmetadata = () => {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
-  }; vid.onerror = () => {
-    g.vok = false;
-    $('#ttl').textContent = `${s.title} — VIDEO ERROR: ${location.protocol === 'file:' ? 'USE LOCAL SERVER' : 'CHECK FORMAT'}`;
-    console.error(`Could not load video: ${vid.currentSrc}`);
-  };
+  }; vid.onerror = null;
   vid.onended = () => { if (G === g && g.state === 'play') finish() };
-  const src = videoSource(s);
-  if (vid.getAttribute('src') !== src) vid.src = src;
+  setVideo(s, detail => {
+    g.vok = false;
+    $('#ttl').textContent = `${s.title} — VIDEO ERROR: ${detail}${location.protocol === 'file:' ? ' (run a local server)' : ''}`;
+  });
   if (vid.readyState >= 1 && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   vid.pause(); try { vid.currentTime = 0 } catch (e) {}
-  $('#ttl').textContent = `${s.title} — ${s.artist}`; $('#cb').textContent = ''; $('#jd').style.opacity = 0; $('#sc').textContent = '0'; $('#ac').textContent = '100.0%';
+  $('#ttl').textContent = `${s.title} — ${s.artist}${varLabel(s, vi)}`; $('#cb').textContent = ''; $('#jd').style.opacity = 0; $('#sc').textContent = '0'; $('#ac').textContent = '100.0%';
   const seq = ['3', '2', '1', 'GO'], el = $('#count'); let i = 0;
   const step = () => {
     if (G !== g) return; el.textContent = seq[i]; el.className = ''; void el.offsetWidth; el.className = 'n' + (seq[i] === 'GO' ? ' go' : '');
@@ -325,15 +614,7 @@ function setup(s) {
     if (++i < seq.length) setTimeout(step, 680);
     else setTimeout(() => {
       if (G !== g) return;
-      g.state = 'count'; vid.pause(); vid.muted = true; vid.volume = cfg.vol;
-      try { vid.currentTime = 0 } catch (e) {}
-      vid.play().then(() => {
-        if (G !== g) return;
-        g.state = 'play'; vid.muted = false;
-      }).catch(error => {
-        if (G === g) { g.vok = false; g.state = 'play' }
-        console.error('Could not start song video:', error);
-      });
+      g.state = 'count'; startVideo(g);
     }, 520);
   };
   setTimeout(step, 450);
@@ -448,7 +729,7 @@ function drawDisc(now) {
 
 function drawGame() {
   const cv = $('#cv'), [w, h, r] = fit(cv), c = cv.getContext('2d'); W = w; H = h; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
-  const s = dt / 1000, fullWidthLanes = w <= 800 || matchMedia('(pointer: coarse)').matches, lw = fullWidthLanes ? w / 4 : Math.min(118, w / 6.5); L = { lw, x0: fullWidthLanes ? 0 : (w - lw * 4) / 2, ry: Math.max(110, h * .17), D: 0 }; L.D = h - L.ry - 50;
+  const s = dt / 1000, fullWidthLanes = w <= 800 || matchMedia('(pointer: coarse)').matches, lw = fullWidthLanes ? w / 4 : Math.min(118, w / 6.5); L = { lw, x0: fullWidthLanes ? 0 : (w - lw * 4) / 2, ry: cfg.down ? h - Math.max(110, h * .17) : Math.max(110, h * .17), D: 0, dir: cfg.down ? -1 : 1 }; L.D = cfg.down ? L.ry - 50 : h - L.ry - 50;
   if (G.state === 'play') {
     if (!(G.vok && vid.readyState < 3)) G.t += dt;
     if (G.vok && vid.currentTime > 0 && !vid.paused) { const d = mediaClockMs() - G.t; G.t += Math.abs(d) > 90 ? d : d * .08 }
@@ -468,14 +749,14 @@ function drawGame() {
   for (let i = 0; i <= 4; i++) c.fillRect(L.x0 + i * lw - .5, 0, 1, h);
   c.globalCompositeOperation = 'lighter';
   for (let l = 0; l < 4; l++) { G.pr[l] = Math.max(0, G.pr[l] - s * 6); G.fl[l] = Math.max(0, G.fl[l] - s * 3);
-    if (G.fl[l] > 0) { const x = L.x0 + l * lw, g = c.createLinearGradient(0, L.ry, 0, L.ry + h * .6); g.addColorStop(0, C[l]); g.addColorStop(1, 'rgba(0,0,0,0)'); c.globalAlpha = G.fl[l] * .4 * e; c.fillStyle = g; c.fillRect(x, L.ry, lw, h * .6) } }
+    if (G.fl[l] > 0) { const x = L.x0 + l * lw, g = c.createLinearGradient(0, L.ry, 0, L.ry + L.dir * h * .6); g.addColorStop(0, C[l]); g.addColorStop(1, 'rgba(0,0,0,0)'); c.globalAlpha = G.fl[l] * .4 * e; c.fillStyle = g; c.fillRect(x, L.dir > 0 ? L.ry : L.ry - h * .6, lw, h * .6) } }
   c.globalCompositeOperation = 'source-over';
-  const ry = L.ry - (1 - e) * 140, rr = lw * .3;
+  const ry = L.ry - L.dir * (1 - e) * 140, rr = lw * .3;
   for (let l = 0; l < 4; l++) {
     const n = G.holds[l]; if (!n) continue;
-    const x = lx(l), tailY = L.ry + Math.max(0, n.t + n.dur - tj) / approach * L.D, holdW = rr * 1.2;
+    const x = lx(l), tailY = L.ry + L.dir * Math.max(0, n.t + n.dur - tj) / approach * L.D, holdW = rr * 1.2;
     c.save(); c.globalCompositeOperation = 'lighter'; c.globalAlpha = .78 * e; c.fillStyle = C[l];
-    c.fillRect(x - holdW / 2, L.ry, holdW, Math.max(0, tailY - L.ry));
+    c.fillRect(x - holdW / 2, Math.min(L.ry, tailY), holdW, Math.abs(tailY - L.ry));
     c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill(); c.restore();
   }
   for (let l = 0; l < 4; l++) { const sc2 = 1 + pul * .05 + G.pr[l] * .16;
@@ -483,15 +764,15 @@ function drawGame() {
     c.globalAlpha = e * .9; c.strokeStyle = C[l]; c.lineWidth = 3; c.stroke();
     c.globalAlpha = e * (.5 + G.pr[l] * .5); c.fillStyle = G.pr[l] > .3 ? '#0f0c0b' : '#efe4d0'; c.font = '800 20px "Bricolage Grotesque",sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(cfg.keys[l].toUpperCase(), lx(l), ry + 1) }
   for (let i = G.ni; i < N; i++) { const n = G.notes[i], dtn = n.t - tj; if (dtn > approach) break; if (n.st) continue;
-    const y = L.ry + dtn / approach * L.D;
+    const y = L.ry + L.dir * dtn / approach * L.D;
     const a = Math.min(1, dtn > approach - 160 ? (approach - dtn) / 160 : 1), x = lx(n.l), col = C[n.l];
     if (n.dur) {
-      const tailY = y + n.dur / approach * L.D;
-      const holdW = rr * 1.2, holdH = Math.max(0, tailY - y);
-      c.globalAlpha = a * e * .72; c.fillStyle = col; c.fillRect(x - holdW / 2, y, holdW, holdH);
+      const tailY = y + L.dir * n.dur / approach * L.D;
+      const holdW = rr * 1.2, holdH = Math.abs(tailY - y);
+      c.globalAlpha = a * e * .72; c.fillStyle = col; c.fillRect(x - holdW / 2, Math.min(y, tailY), holdW, holdH);
       c.beginPath(); c.arc(x, tailY, holdW / 2, 0, Math.PI * 2); c.fill();
     }
-    c.save(); c.globalAlpha = a * e * .3; const tg = c.createLinearGradient(0, y, 0, y + lw * 1.1); tg.addColorStop(0, col); tg.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = tg; c.fillRect(x - rr * .3, y, rr * .6, lw * 1.1);
+    c.save(); c.globalAlpha = a * e * .3; const tg = c.createLinearGradient(0, y, 0, y + L.dir * lw * 1.1); tg.addColorStop(0, col); tg.addColorStop(1, 'rgba(0,0,0,0)'); c.fillStyle = tg; c.fillRect(x - rr * .3, L.dir > 0 ? y : y - lw * 1.1, rr * .6, lw * 1.1);
     c.globalAlpha = a * e; c.shadowColor = col; c.shadowBlur = 22; shp(c, n.l, x, y, rr); c.fillStyle = col; c.fill(); c.shadowBlur = 0;
     c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.8)'; c.stroke(); shp(c, n.l, x, y, rr * .45); c.fillStyle = 'rgba(15,12,11,.55)'; c.fill(); c.restore() }
   c.globalAlpha = 1; c.globalCompositeOperation = 'lighter';
@@ -515,18 +796,18 @@ function finish() {
 }
 function results() {
   const g = G, tot = g.p + g.o + g.m, acc = (g.p + g.o * .5) / tot, rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
-  const rc = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' }[rank], pb = best[g.s.id], nb = !pb || g.score > pb.score;
-  if (nb) { best[g.s.id] = { score: g.score, rank }; save() }
+  const rc = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' }[rank], pb = best[bestKey(g.s, g.vi)], nb = !pb || g.score > pb.score;
+  if (nb) { best[bestKey(g.s, g.vi)] = { score: g.score, rank }; save() }
   const bins = Array(11).fill(0); g.errs.forEach(e => bins[Math.max(0, Math.min(10, Math.round(e / OKW * 5) + 5))]++); const mx = Math.max(1, ...bins);
   const rows = [['perfect', g.p], ['ok', g.o], ['missed', g.m], ['max combo', g.max], ['accuracy', (acc * 100).toFixed(2) + '%'], ['score', g.score]];
   $('#results').innerHTML = `<div class="rwrap"><div class="rk" style="color:${rc};text-shadow:0 0 80px ${rc}66">${rank}</div><div class="rs">
-  <h4>${g.s.title}<em>${g.m === 0 ? 'FULL COMBO' : ''}${nb ? ' NEW BEST' : ''}</em></h4>
+  <h4>${g.s.title}${varLabel(g.s, g.vi)}<em>${g.m === 0 ? 'FULL COMBO' : ''}${nb ? ' NEW BEST' : ''}</em></h4>
   ${rows.map((r, i) => `<div class="row" style="animation-delay:${.5 + i * .09}s"><span>${r[0]}</span><b data-n="${typeof r[1] === 'number' ? r[1] : ''}">${r[1]}</b></div>`).join('')}
   <div class="hist">${bins.map((v, i) => `<i class="${i === 5 ? 'c' : ''}" style="height:${Math.max(4, v / mx * 100)}%;animation-delay:${1.1 + i * .04}s"></i>`).join('')}</div>
   <div class="row" style="border:0;animation-delay:1.5s"><span>early</span><span>late</span></div>
   <div class="btns"><button id="rt">retry</button><button id="bk">crate</button></div></div></div>`;
   $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; const t0 = performance.now() + 500; const tick = now => { const q = Math.max(0, Math.min(1, (now - t0) / 1100)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
-  $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s) }); $('#bk').onclick = () => wipe(() => { $('#results').classList.remove('on'); home() });
+  $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi) }); $('#bk').onclick = () => wipe(() => { $('#results').classList.remove('on'); home() });
   show('game', 'results'); pulseV = 1; shake = 12;
 }
 
@@ -580,8 +861,9 @@ addEventListener('pointerup', releaseTouch); addEventListener('pointercancel', r
 /* ---------- settings ---------- */
 function drawKeys() { $('#keys').innerHTML = cfg.keys.map((k, i) => `<button class="k${rebind === i ? ' w' : ''}" data-i="${i}" style="--c:${C[i]}">${rebind === i ? '…' : k.toUpperCase()}</button>`).join('') }
 $('#keys').onclick = e => { const b = e.target.closest('.k'); if (b) { rebind = +b.dataset.i; drawKeys() } };
-$('#openSet').onclick = () => { $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
+$('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
 $('#vol').oninput = e => { cfg.vol = +e.target.value; vid.muted = false; vid.volume = cfg.vol * .55 };
 $('#dim').oninput = e => { cfg.dim = +e.target.value; applyCfg() };
 $('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };
@@ -694,6 +976,7 @@ addEventListener('keydown', e => {
   if (mode === 'home') {
     if (k === 'enter' && document.activeElement.matches('#list li[data-i]')) { e.preventDefault(); document.activeElement.click() }
     else if (k === 'enter' && document.activeElement === document.body) { e.preventDefault(); $('#list li[data-i]')?.focus() }
+    else if (k === 'v' && !e.target.matches('input, textarea')) { cycleVar() }
     else if (k === '/' && e.target.id !== 'q') { e.preventDefault(); $('#q').focus() } else if (k === 'escape') { uiSound('back'); $('#q').blur() }
   } else if (mode === 'recordSetup' && k === 'escape') {
     uiSound('back'); closeRecorder();

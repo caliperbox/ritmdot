@@ -14,7 +14,7 @@
     <h1>RITM<i>.</i></h1>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
-    <footer><button id="openSet">settings</button><button id="createSong">create new song</button><span>↑ ↓ browse &nbsp;·&nbsp; enter play</span></footer>
+    <footer><button id="openSet">settings</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>↑ ↓ browse &nbsp;·&nbsp; enter play</span></footer>
   </div>
   <div class="right"><canvas id="disc"></canvas><div id="info"></div></div>
 </section>
@@ -51,6 +51,7 @@
     <label class="lbl" for="songBpm">BPM</label><input id="songBpm" class="textInput" type="number" min="1" max="400" value="120">
     <label class="lbl" for="songVideo">video — choose a file from vids/</label><input id="songVideo" type="file" accept="video/*">
     <p class="recordHint">If you pick it from elsewhere, copy the video into vids/ before using the exported song file. Use a browser-supported video format.</p>
+    <label class="lbl" for="songLink">video link (optional, replaces the file name in the exported song)</label><input id="songLink" class="textInput" placeholder="https://.../video.mp4">
     <p id="recordError" class="recordError" role="status"></p>
     <button id="startRecord">start recording</button><button id="cancelRecord">cancel</button>
   </div>
@@ -63,12 +64,35 @@
     <p id="recordStatus" class="recordHint" role="status"></p>
     <div class="recordActions"><button id="undoNote">undo last note</button><button id="restartRecord">restart video</button><button id="stopRecord">finish recording</button></div>
   </div>
+  <div class="box wide" id="importSetup" hidden>
+    <h2>import chart</h2>
+    <p class="recordHint">Supports .fnfc, FNF .json (classic, Psych Engine, v-slice) and osu!mania .osu / .osz. Friday Night Funkin charts are split into BF and Enemy variations. Charts with other key counts are folded to 4 lanes.</p>
+    <label class="lbl" for="impFile">chart file</label><input id="impFile" type="file" accept=".fnfc,.json,.osu,.osz,.zip">
+    <div id="impFields" hidden>
+      <label class="lbl" for="impTitle">song title</label><input id="impTitle" class="textInput">
+      <label class="lbl" for="impArtist">artist</label><input id="impArtist" class="textInput">
+      <label class="lbl" for="impBpm">BPM (visuals only, notes stay exact)</label><input id="impBpm" class="textInput" type="number" min="1" max="400" step="any">
+      <label class="lbl" for="impDiff">difficulty</label><select id="impDiff" class="textInput"></select>
+      <p id="impInfo" class="recordHint"></p>
+    </div>
+    <label class="lbl" for="impMedia">song audio / video file <span id="impMediaNote"></span></label><input id="impMedia" type="file" accept="video/*,audio/*,.ogg,.mp3,.wav,.mp4,.webm">
+    <label class="lbl" for="impLink">video link (optional, used instead of the file name)</label><input id="impLink" class="textInput" placeholder="https://.../video.mp4">
+    <p id="impError" class="recordError" role="status"></p>
+    <button id="runImport">import song</button><button id="cancelImport">cancel</button>
+  </div>
+  <div class="box wide recordStage" id="recordChoice" hidden>
+    <h2>variation saved</h2>
+    <p id="choiceInfo" class="recordHint"></p>
+    <label class="lbl" for="nextVarName">name of the next variation</label><input id="nextVarName" class="textInput" value="Variation 2">
+    <div class="recordActions"><button id="newVariation">record another variation</button><button id="wrapRecord">wrap it up</button></div>
+  </div>
   <div class="box wide" id="recordExport" hidden>
     <h2>your chart</h2>
     <p class="recordHint">Paste this at the bottom of songs/verity.js and reload, or save it as a new songs/*.js file and add that script to index.html. Keep the video in vids/ with the same filename. Taps export as [beat, lane]; holds add their duration in beats as a third value.</p>
     <textarea id="songCode" spellcheck="false"></textarea>
     <div class="recordActions"><button id="copySong">copy JS</button><button id="playRecorded">play recorded song</button><button id="closeRecorder">close</button></div>
     <p id="copyStatus" class="recordHint" role="status"></p>
+    <a id="mediaDl" hidden>download the extracted audio and save it into vids/</a>
   </div>
 </section>
 
@@ -80,6 +104,7 @@
   <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
   <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
+  <p class="lbl">scroll direction</p><button id="scrollDir">upscroll</button>
   <button id="closeSet">done</button>
 </div></section>
 <div id="wipe"></div>
@@ -89,6 +114,8 @@
 <script src="songs/yourverity.js"></script>
 <script src="songs/xcool.js"></script>
 <script src="songs/yarayara.js"></script>
+<script src="songs/sillybilly.js"></script>
+
 
 <script src="game.js"></script>
 </body></html>
