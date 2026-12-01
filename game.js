@@ -10,7 +10,7 @@ const NOTE_STYLES = [
   { id: 'hex', name: 'Hexagons', desc: 'Tactical sci-fi hex cells' }
 ];
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, speed: 1.15, down: false, otherVar: 'off', perfectSplash: true, splashIntensity: 1, hitSfx: false, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', vars: {}, mpName: '' }, JSON.parse(localStorage.ritmCfg || '{}'));
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, speed: 1.15, down: false, otherVar: 'off', perfectSplash: true, splashIntensity: 1, hitSfx: false, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, JSON.parse(localStorage.ritmCfg || '{}'));
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 if (typeof cfg.perfectSplash !== 'boolean') cfg.perfectSplash = true;
 if (typeof cfg.splashIntensity !== 'number' || !Number.isFinite(cfg.splashIntensity)) cfg.splashIntensity = 1;
@@ -24,6 +24,10 @@ cfg.noteScale = Math.max(.75, Math.min(1.25, cfg.noteScale));
 if (typeof cfg.noteGlow !== 'number' || !Number.isFinite(cfg.noteGlow)) cfg.noteGlow = 1;
 cfg.noteGlow = Math.max(0, Math.min(1.5, cfg.noteGlow));
 if (!HOLD_STYLES.includes(cfg.holdStyle)) cfg.holdStyle = 'solid';
+if (typeof cfg.laneWidth !== 'number' || !Number.isFinite(cfg.laneWidth)) cfg.laneWidth = 1;
+cfg.laneWidth = Math.max(.6, Math.min(1.5, cfg.laneWidth));
+if (typeof cfg.bgSel !== 'string') cfg.bgSel = null;
+cfg.bgShuffle = !!cfg.bgShuffle; cfg.bgReact = cfg.bgReact !== false; cfg.showFps = !!cfg.showFps;
 const coarseMQ = matchMedia('(pointer: coarse)');
 let isCoarse = coarseMQ.matches;
 if (coarseMQ.addEventListener) coarseMQ.addEventListener('change', e => { isCoarse = e.matches });
@@ -618,7 +622,7 @@ document.addEventListener('change', e => {
 document.addEventListener('click', e => {
   const item = e.target.closest('button, #list li[data-i]');
   if (!item) return;
-  if (item.id === 'quit' || item.id === 'closeSet' || item.id === 'cancelRecord' || item.id === 'closeRecorder' || item.id === 'bk' || item.id === 'closeMp' || item.id === 'leaveMp' || item.id === 'cancelMpReady' || item.id === 'cancelImport' || item.id === 'closeNoteCustom') uiSound('back');
+  if (item.id === 'quit' || item.id === 'closeSet' || item.id === 'cancelRecord' || item.id === 'closeRecorder' || item.id === 'bk' || item.id === 'closeMp' || item.id === 'leaveMp' || item.id === 'cancelMpReady' || item.id === 'cancelImport' || item.id === 'closeNoteCustom' || item.id === 'closeBgCustom') uiSound('back');
   else if (item.id === 'play' || item.id === 'shuffleSong' || item.id === 'shufflePick' || item.id === 'startRecord' || item.id === 'playRecorded' || item.id === 'resume' || item.id === 'rt' || item.id === 'createSong' || item.id === 'hostMp' || item.id === 'joinMp' || item.id === 'mpReadyBtn' || item.id === 'mpStartNow' || item.id === 'runImport' || item.id === 'openNoteCustom') uiSound('confirm');
   else uiSound(item.matches('#list li[data-i]') && +item.dataset.i !== si ? 'select' : 'click');
 }, true);
@@ -1178,7 +1182,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
   const allNotes = other ? notes.concat(other.notes) : notes;
   const g = G = { s, vi, notes, other, holds: [null, null, null, null], timers: [], cleanupStart: null, end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
   updateMpHud();
-  g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true;
+  g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
   P.length = 0; vid.loop = false; vid.onloadedmetadata = () => {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   }; vid.onerror = null;
@@ -1231,6 +1235,7 @@ function judge(t, col, glow, sub) {
 function bumpCombo(pop) { $cb.textContent = G.combo > 1 ? G.combo : ''; if (pop && G.combo > 1) $cb.animate([{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }], { duration: 200, easing: 'ease-out' }) }
 function hit(n, e) {
   soundCue('hit');
+  bgKick(n.l);
   const ni = n.idx, q = Math.abs(e) <= PW ? 2 : 1;
   if (n.dur) {
     n.st = 1; n.hq = q; G.holds[n.l] = n; G.fl[n.l] = 1; pulseV = .45;
@@ -1672,8 +1677,8 @@ function drawGame() {
   const [w, h, r] = fit($cv), c = $cv.getContext('2d'); W = w; H = h; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
   const s = dt / 1000, isLandscape = w > h, compactH = isLandscape && h < 540, hasSpace = isLandscape || w > 720, narrowPortrait = !hasSpace;
   const maxByHeight = isLandscape ? Math.max(46, h * (compactH ? .22 : .27)) : 118;
-  const singleLw = narrowPortrait ? w / 4 : Math.min(118, w / 6.5, maxByHeight);
-  const singleX0 = narrowPortrait ? 0 : (w - singleLw * 4) / 2;
+  const singleLw = Math.min(w / 4, (narrowPortrait ? w / 4 : Math.min(118, w / 6.5, maxByHeight)) * cfg.laneWidth);
+  const singleX0 = (w - singleLw * 4) / 2;
   const rrRef = singleLw * .3, ryMargin = compactH ? Math.round(rrRef + 14) : Math.max(110, h * .17);
   const ry = cfg.down ? h - ryMargin : ryMargin, dir = cfg.down ? -1 : 1;
   const D = compactH ? (cfg.down ? ry + rrRef : h - ry + rrRef) : (cfg.down ? ry - 50 : h - ry - 50);
@@ -1681,7 +1686,7 @@ function drawGame() {
     // Multiplayer: side-by-side dual board layout whenever landscape or enough width
     const gap = w <= 800 ? Math.max(14, w * .03) : Math.max(32, w * .045);
     const sideMargin = w <= 900 ? Math.max(8, w * .02) : Math.min(140, w * .11);
-    const lw = Math.min(96, maxByHeight, (w - gap - sideMargin * 2) / 8);
+    const lw = Math.min(Math.min(96, maxByHeight) * cfg.laneWidth, (w - gap - sideMargin * 2) / 8);
     if (hasSpace && lw >= 36) {
       const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
       G.other.lw = lw;
@@ -1738,6 +1743,7 @@ function drawGame() {
       if (G.t - cfg.off >= G.holds[l].t + G.holds[l].dur) endHold(l);
     }
   }
+  updateBg(s);
   drawGameVisualizer(c, w, h, s);
   if (G.state !== 'pause') G.intro = Math.min(1, G.intro + s / .9);
   const e = ease(G.intro), tj = G.t - cfg.off, N = G.notes.length, bd = 60000 / G.s.bpm, approach = APP / cfg.speed, pul = Math.pow(1 - (((tj / bd) % 1) + 1) % 1, 3);
@@ -1918,6 +1924,7 @@ function hasTouchLane(lane) {
   return false;
 }
 function syncLaneHeld(lane) {
+  if (lane < 0) return;
   if (!G) return;
   const down = keyboardLanesDown.has(lane) || midiLanesDown.has(lane) || hasTouchLane(lane), wasDown = G.hd[lane] > 0;
   G.hd[lane] = down ? 1 : 0;
@@ -1928,7 +1935,9 @@ function syncLaneHeld(lane) {
 }
 function pointerLane(e) {
   const rect = $('#game').getBoundingClientRect(), gameX = e.clientX - rect.left;
-  return Math.max(0, Math.min(3, Math.floor((gameX - L.x0) / (L.lw * 4) * 4)));
+  const rel = (gameX - L.x0) / (L.lw * 4);
+  if (!(rel >= 0 && rel < 1)) return -1;
+  return Math.min(3, Math.floor(rel * 4));
 }
 $('#game').addEventListener('pointerdown', e => {
   if (mode !== 'game' || !G || G.state !== 'play') return;
@@ -1939,6 +1948,7 @@ $('#game').addEventListener('pointerdown', e => {
   e.preventDefault();
   try { $('#game').setPointerCapture(e.pointerId) } catch (error) {}
   const lane = pointerLane(e);
+  if (lane < 0) return;
   touchPointers.set(e.pointerId, lane);
   syncLaneHeld(lane); press(lane);
 });
@@ -1947,6 +1957,8 @@ $('#game').addEventListener('pointermove', e => {
   e.preventDefault();
   const from = touchPointers.get(e.pointerId), to = pointerLane(e);
   if (from === to) return;
+  if (to < 0) { touchPointers.set(e.pointerId, -1); syncLaneHeld(from); return }
+  if (from < 0) { touchPointers.set(e.pointerId, to); syncLaneHeld(to); press(to); return }
   const step = to > from ? 1 : -1;
   for (let lane = from + step; ; lane += step) {
     touchPointers.set(e.pointerId, lane); syncLaneHeld(lane - step); syncLaneHeld(lane); press(lane);
@@ -2125,6 +2137,114 @@ function initMidi() {
   });
 }
 
+/* ---------- background images (shown behind audio-only songs) + fps ---------- */
+const bgImages = [], bgEl = $('#bgImg'), bgOff = { x: 0, y: 0 }, fpsEl = $('#fps');
+const BG_DIRS = [[-1, 0], [0, 1], [0, -1], [1, 0]];
+const BG_SHIFT = .004; // fraction of screen height moved per hit (tiny on purpose)
+const AUDIO_EXT = /\.(mp3|ogg|oga|wav|m4a|aac|flac|opus)([?#]|$)/i;
+let bgCur = null, bgLastId = null, bgShown = '', fpsN = 0, fpsT = 0;
+const isAudioOnly = s => !!s && (AUDIO_EXT.test(s.video || '') || (vid.readyState >= 1 && vid.videoWidth === 0));
+const bgDbP = new Promise(res => {
+  try {
+    const rq = indexedDB.open('ritmBg', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('imgs', { keyPath: 'id' });
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => res(null);
+  } catch (e) { res(null) }
+});
+async function bgTx(kind, fn) {
+  const db = await bgDbP; if (!db) throw new Error('IndexedDB unavailable');
+  return new Promise((res, rej) => {
+    const tx = db.transaction('imgs', kind); let req;
+    try { req = fn(tx.objectStore('imgs')) } catch (e) { rej(e); return }
+    tx.oncomplete = () => res(req && req.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  });
+}
+function bgStatus(t) { const el = $('#bgStatus'); if (el) el.textContent = t || '' }
+function renderBgList() {
+  const grid = $('#bgGrid'); if (!grid) return;
+  grid.innerHTML = bgImages.length
+    ? bgImages.map(x => '<div class="bgCard' + (!cfg.bgShuffle && cfg.bgSel === x.id ? ' on' : '') + '" data-id="' + x.id + '" role="button" tabindex="0" style="background-image:url(' + x.url + ')"><span>' + x.name + '</span><button type="button" class="bgDel" data-del="' + x.id + '" aria-label="Remove image">&times;</button></div>').join('')
+    : '<p class="recordHint">No images yet. Upload some and they will show behind audio-only songs.</p>';
+  $('#bgShuffleBtn').textContent = cfg.bgShuffle ? 'random shuffle: on' : 'random shuffle: off';
+  $('#bgReact').checked = cfg.bgReact;
+}
+async function bgAdd(files) {
+  let added = 0, saved = true;
+  for (const f of files) {
+    if (!/^image\//.test(f.type)) continue;
+    const rec = { id: 'bg-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), name: cleanText(f.name.replace(/\.[^.]+$/, '')) || 'image', blob: f };
+    try { await bgTx('readwrite', st => st.put(rec)) } catch (error) { saved = false; console.error('Could not store background image:', error) }
+    bgImages.push({ id: rec.id, name: rec.name, url: URL.createObjectURL(f) });
+    if (!cfg.bgSel) cfg.bgSel = rec.id;
+    added++;
+  }
+  save(); renderBgList();
+  bgStatus(!added ? 'No image files found.' : saved ? 'Added ' + added + ' image' + (added > 1 ? 's' : '') + '.' : 'Added, but browser storage failed - they will be gone after a reload.');
+}
+async function bgRemove(id) {
+  const i = bgImages.findIndex(x => x.id === id); if (i < 0) return;
+  URL.revokeObjectURL(bgImages[i].url); bgImages.splice(i, 1);
+  if (bgCur && bgCur.id === id) bgCur = null;
+  try { await bgTx('readwrite', st => st.delete(id)) } catch (error) { console.error('Could not delete background image:', error) }
+  if (cfg.bgSel === id) cfg.bgSel = bgImages.length ? bgImages[0].id : null;
+  save(); renderBgList();
+}
+async function bgLoad() {
+  try {
+    const rows = await bgTx('readonly', st => st.getAll());
+    for (const row of rows || []) if (row.blob && !bgImages.some(x => x.id === row.id)) bgImages.push({ id: row.id, name: row.name, url: URL.createObjectURL(row.blob) });
+    if (cfg.bgSel && !bgImages.some(x => x.id === cfg.bgSel)) cfg.bgSel = bgImages.length ? bgImages[0].id : null;
+  } catch (error) { console.error('Could not load background images:', error) }
+  renderBgList();
+}
+function pickBg() {
+  bgOff.x = bgOff.y = 0; bgCur = null;
+  let pool = cfg.bgShuffle ? bgImages.slice() : bgImages.filter(x => x.id === cfg.bgSel);
+  if (cfg.bgShuffle && pool.length > 1) pool = pool.filter(x => x.id !== bgLastId);
+  if (pool.length) { bgCur = pool[Math.floor(Math.random() * pool.length)]; bgLastId = bgCur.id }
+}
+function bgKick(l) {
+  if (!cfg.bgReact || !bgCur) return;
+  const m = Math.max(2, Math.min(W, H) * BG_SHIFT), d = BG_DIRS[l] || [0, 0];
+  bgOff.x = Math.max(-m * 1.5, Math.min(m * 1.5, bgOff.x + d[0] * m));
+  bgOff.y = Math.max(-m * 1.5, Math.min(m * 1.5, bgOff.y + d[1] * m));
+}
+function updateBg(s) {
+  const show = !!(bgCur && mode === 'game' && G && isAudioOnly(G.s));
+  if (!show) { if (bgEl.classList.contains('on')) { bgEl.classList.remove('on'); bgEl.style.transform = '' } return }
+  if (bgShown !== bgCur.id) { bgShown = bgCur.id; bgEl.style.backgroundImage = 'url("' + bgCur.url + '")' }
+  if (!bgEl.classList.contains('on')) bgEl.classList.add('on');
+  const k = Math.exp(-s * 7); bgOff.x *= k; bgOff.y *= k;
+  bgEl.style.transform = 'translate3d(' + bgOff.x.toFixed(1) + 'px,' + bgOff.y.toFixed(1) + 'px,0) scale(1.06)';
+}
+function fpsTick(now) {
+  if (!cfg.showFps) return;
+  fpsN++; if (!fpsT) fpsT = now;
+  if (now - fpsT >= 500) { fpsEl.textContent = Math.round(fpsN * 1000 / (now - fpsT)) + ' FPS'; fpsN = 0; fpsT = now }
+}
+function syncFps() {
+  fpsEl.hidden = !cfg.showFps; fpsEl.textContent = '-- FPS'; fpsN = 0; fpsT = 0;
+  $('#showFps').textContent = cfg.showFps ? 'on' : 'off';
+}
+function openBgCustom() { renderBgList(); bgStatus(''); $('#bgCustomModal').classList.add('on') }
+function closeBgCustom() { $('#bgCustomModal').classList.remove('on'); save() }
+$('#openBgCustom').onclick = openBgCustom;
+$('#closeBgCustom').onclick = closeBgCustom;
+$('#showFps').onclick = () => { cfg.showFps = !cfg.showFps; syncFps(); save() };
+$('#bgFile').onchange = async () => { const files = [...$('#bgFile').files]; $('#bgFile').value = ''; await bgAdd(files) };
+$('#bgShuffleBtn').onclick = () => { cfg.bgShuffle = !cfg.bgShuffle; save(); renderBgList() };
+$('#bgReact').onchange = e => { cfg.bgReact = e.target.checked; save() };
+$('#bgGrid').onclick = e => {
+  const del = e.target.closest('[data-del]');
+  if (del) { bgRemove(del.dataset.del); return }
+  const card = e.target.closest('.bgCard'); if (!card) return;
+  cfg.bgSel = card.dataset.id; cfg.bgShuffle = false; save(); renderBgList();
+};
+$('#bgGrid').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.bgCard')) { e.preventDefault(); e.target.click() } };
+syncFps(); renderBgList(); bgLoad();
+
 /* ---------- settings ---------- */
 function drawKeys() {
   $('#keys').innerHTML = cfg.keys.map((k, i) => {
@@ -2142,6 +2262,7 @@ function syncNoteCustomUI() {
   $('#laneAlpha').value = cfg.laneAlpha; $('#laneAlphaV').textContent = pct;
   $('#ncLaneAlpha').value = cfg.laneAlpha; $('#ncLaneAlphaV').textContent = pct;
   $('#noteStyleLabel').textContent = noteStyleName(cfg.noteStyle);
+  $('#laneWidth').value = cfg.laneWidth; $('#laneWidthV').textContent = Math.round(cfg.laneWidth * 100) + '%';
   $('#noteScale').value = cfg.noteScale; $('#noteScaleV').textContent = `${cfg.noteScale.toFixed(2)}×`;
   $('#noteGlow').value = cfg.noteGlow; $('#noteGlowV').textContent = `${Math.round(cfg.noteGlow * 100)}%`;
   $('#holdStyleBtn').textContent = cfg.holdStyle;
@@ -2171,7 +2292,7 @@ function drawNotePreview(now) {
   const [w, h, r] = fit(cv), c = cv.getContext('2d');
   c.setTransform(r, 0, 0, r, 0, 0);
   c.clearRect(0, 0, w, h);
-  const lw = Math.min(54, w / 5.2), x0 = (w - lw * 4) / 2, ry = h - 30, rr = lw * .3 * cfg.noteScale, maxHalfW = lw * .44;
+  const lw = Math.min(54 * cfg.laneWidth, w / 4.2), x0 = (w - lw * 4) / 2, ry = h - 30, rr = lw * .3 * cfg.noteScale, maxHalfW = lw * .44;
   const holdBaseW = cfg.noteStyle === 'bars' ? Math.min(lw * .76, rr * 1.9) : rr * 1.2;
   const beat = (now / 500) % 1, pul = Math.pow(1 - beat, 3);
   if (cfg.laneAlpha > .002) {
@@ -2232,11 +2353,12 @@ const setLaneAlpha = v => { cfg.laneAlpha = Math.max(0, Math.min(1, +v)); syncNo
 $('#laneAlpha').oninput = e => setLaneAlpha(e.target.value);
 $('#ncLaneAlpha').oninput = e => setLaneAlpha(e.target.value);
 $('#openNoteCustom').onclick = openNoteCustom;
+$('#laneWidth').oninput = e => { cfg.laneWidth = +e.target.value; syncNoteCustomUI(); save() };
 $('#closeNoteCustom').onclick = closeNoteCustom;
 $('#noteScale').oninput = e => { cfg.noteScale = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#noteGlow').oninput = e => { cfg.noteGlow = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#holdStyleBtn').onclick = () => { cfg.holdStyle = HOLD_STYLES[(HOLD_STYLES.indexOf(cfg.holdStyle) + 1) % HOLD_STYLES.length]; syncNoteCustomUI(); save() };
-$('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = 1; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
+$('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = 1; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };
 $('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×` };
 function audioOutputDelay(ctx) { return ctx ? Math.min(300, ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000) : 0 }
@@ -2345,6 +2467,7 @@ addEventListener('keydown', e => {
       e.preventDefault(); moveFocus(direction);
     }
   }
+  if ($('#bgCustomModal').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeBgCustom() } return }
   if ($('#noteCustomModal').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeNoteCustom() } return }
   if ($('#settings').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeSet() } return }
   if ($('#mpModal').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeMpModal() } return }
@@ -2389,6 +2512,6 @@ addEventListener('keyup', e => {
 /* ---------- main loop ---------- */
 let last = performance.now();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) last = performance.now() });
-function loop(now) { dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(); if ($('#noteCustomModal').classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
+function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(); if ($('#noteCustomModal').classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
 syncFullscreenUI(); initMidi(); applyCfg(); renderList(); requestAnimationFrame(loop);
 })();

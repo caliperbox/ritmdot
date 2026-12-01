@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="style.css"></head>
 <body class="home">
 <video id="vid" playsinline webkit-playsinline muted preload="auto"></video>
+<div id="bgImg"></div>
 <div id="grain"></div>
 
 <section id="home" class="screen on">
@@ -194,8 +195,10 @@
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
   <p class="lbl">scroll direction</p><button id="scrollDir">upscroll</button>
   <p class="lbl">note style · <span id="noteStyleLabel">Geometry</span></p><button id="openNoteCustom">customize notes ▸</button>
+  <p class="lbl">background images (audio-only songs)</p><button id="openBgCustom">customize background &#9656;</button>
   <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
   <p class="lbl">note hit sfx</p><button id="hitSfx">off</button>
+  <p class="lbl">show fps</p><button id="showFps">off</button>
   <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
   <button id="closeSet">done</button>
 </div></section>
@@ -212,6 +215,7 @@
     <p class="lbl">hold trail style</p><button id="holdStyleBtn">solid</button>
     <p class="lbl">perfect note splash</p><button id="perfectSplash">on</button>
     <p class="lbl">splash range <span id="splashIntensityV"></span></p><input id="splashIntensity" type="range" min=".25" max="1.75" step=".05">
+    <p class="lbl">strumline width <span id="laneWidthV"></span></p><input id="laneWidth" type="range" min=".6" max="1.5" step=".05">
     <p class="lbl">strumline opacity <span id="ncLaneAlphaV"></span></p><input id="ncLaneAlpha" type="range" min="0" max="1" step=".02">
     <div class="recordActions">
       <button id="resetNoteCustom">reset default</button>
@@ -219,8 +223,22 @@
     </div>
   </div>
 </section>
+<section id="bgCustomModal" class="screen ov">
+  <div class="box wide">
+    <p class="calibrationEyebrow">visual customization</p>
+    <h2>background</h2>
+    <p class="recordHint">Images replace the video when a song is audio only (mp3, ogg, wav...). They are stored in your browser (IndexedDB) and survive reloads. Click an image to use it, or turn on random shuffle.</p>
+    <label class="lbl" for="bgFile">add images</label><input id="bgFile" type="file" accept="image/*" multiple>
+    <div id="bgGrid" class="bgGrid"></div>
+    <div class="recordActions"><button id="bgShuffleBtn">random shuffle: off</button></div>
+    <label class="bgCheck"><input type="checkbox" id="bgReact"> shift image with note direction</label>
+    <p id="bgStatus" class="recordHint" role="status"></p>
+    <button id="closeBgCustom">done</button>
+  </div>
+</section>
 <div id="midiToast" role="status" aria-live="polite" hidden></div>
 <div id="wipe"></div>
+<div id="fps" hidden></div>
 
 <!-- add one script line per song. each song file lives in /songs, its video in /vids -->
 <script src="songs/sillybnuy.js"></script>
@@ -228,6 +246,8 @@
 <script src="songs/sillybilly.js"></script>
 <script src="songs/etude.js"></script>
 <script src="songs/freedomdive.js"></script>
+<script src="songs/nightdance.js"></script>
+<script src="songs/megalovania.js"></script>
 <script src="songs/badapple.js"></script>
 <script src="songs/hallway.js"></script>
 <script src="songs/universalcollapse.js"></script>
