@@ -1317,11 +1317,11 @@ const $cv = $('#cv'), $disc = $('#disc'), $prog = $('#prog'), $sc = $('#sc'), $a
 const $game = $('#game'), $pause = $('#pause'), $bgCustomModal = $('#bgCustomModal'), $noteCustomModal = $('#noteCustomModal'), $settings = $('#settings'), $mpModal = $('#mpModal'), $mpReady = $('#mpReady');
 const cvCtx = $cv.getContext('2d', { alpha: true }), discCtx = $disc.getContext('2d');
 let pvCtx = null;
-let viewW = innerWidth, viewH = innerHeight, viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2), gameRectLeft = 0;
+let viewW = innerWidth, viewH = innerHeight, viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1 : 2), gameRectLeft = 0;
 function updateViewportMetrics() {
   viewW = $cv.clientWidth || innerWidth;
   viewH = $cv.clientHeight || innerHeight;
-  viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2);
+  viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1 : 2);
   gameRectLeft = 0;
 }
 addEventListener('resize', updateViewportMetrics, { passive: true });
@@ -1728,7 +1728,7 @@ function drawHoldBody(c, x, yStart, yEnd, holdW, col, alpha, hLimit = Infinity) 
   }
 }
 function fit(cv) {
-  const maxRatio = isCoarse ? 1.5 : 2, r = Math.min(devicePixelRatio || 1, maxRatio), w = cv.clientWidth, h = cv.clientHeight;
+  const maxRatio = isCoarse ? 1 : 2, r = Math.min(devicePixelRatio || 1, maxRatio), w = cv.clientWidth, h = cv.clientHeight;
   const pixelW = Math.round(w * r), pixelH = Math.round(h * r);
   if (cv.width !== pixelW || cv.height !== pixelH) { cv.width = pixelW; cv.height = pixelH }
   return [w, h, r];
