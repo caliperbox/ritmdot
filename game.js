@@ -12,13 +12,15 @@ const NOTE_STYLES = [
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
 const BASE_AUDIO_OFFSET = 150;
 const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: false, otherVar: 'off', perfectSplash: true, splashIntensity: 1, hitSfx: false, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: false, otherVar: 'off', perfectSplash: true, splashIntensity: 1, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 if (typeof cfg.perfectSplash !== 'boolean') cfg.perfectSplash = true;
 if (typeof cfg.splashIntensity !== 'number' || !Number.isFinite(cfg.splashIntensity)) cfg.splashIntensity = 1;
 cfg.splashIntensity = Math.max(.25, Math.min(1.75, cfg.splashIntensity));
 if (typeof cfg.hitSfx !== 'boolean') cfg.hitSfx = false;
+if (typeof cfg.missSfx !== 'boolean') cfg.missSfx = true;
+if (typeof cfg.comboFx !== 'boolean') cfg.comboFx = true;
 if (typeof cfg.laneAlpha !== 'number' || !Number.isFinite(cfg.laneAlpha)) cfg.laneAlpha = .62;
 cfg.laneAlpha = Math.max(0, Math.min(1, cfg.laneAlpha));
 if (!NOTE_STYLES.some(s => s.id === cfg.noteStyle)) cfg.noteStyle = 'geo';
@@ -125,13 +127,13 @@ function startVideo(g, tries = 0) {
     $('#ttl').textContent = `${g.s.title} - loading video...`;
     g.timers.push(setTimeout(() => startVideo(g, tries + 1), 100)); return;
   }
-  if (vLoad && vLoad.done) { g.vok = false; g.state = 'play'; return }
+  if (vLoad && vLoad.done) { g.vok = false; g.frameNow = performance.now(); g.state = 'play'; return }
   vid.pause(); vid.muted = true; vid.volume = cfg.vol;
   try { vid.currentTime = 0 } catch (e) {}
   if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
   vid.play().then(() => {
     if (G !== g) return;
-    g.state = 'play'; vid.muted = false;
+    g.frameNow = performance.now(); g.state = 'play'; vid.muted = false;
     $('#ttl').textContent = `${g.s.title} — ${g.s.artist}${varLabel(g.s, g.vi)}`;
   }).catch(error => {
     if (G !== g) return;
@@ -143,7 +145,7 @@ function startVideo(g, tries = 0) {
       return;
     }
     if (vLoad && !vLoad.done && tries < 20) { g.timers.push(setTimeout(() => startVideo(g, tries + 1), 250)); return }
-    g.vok = false; g.state = 'play';
+    g.vok = false; g.frameNow = performance.now(); g.state = 'play';
     console.error('Could not start song video:', error);
   });
 }
@@ -458,12 +460,18 @@ function handleMpMessage(msg) {
       if (msg.ok) {
         G.other.fl[l] = .85;
         if (G.other.lw > 0) autoBurst(G.other.x0 + (l + .5) * G.other.lw, L.ry, l, G.other.lw);
+      } else if (G.other.fading) {
+        hn.missT = G.t;
+        G.other.fading.push(hn);
       }
     }
   } else if (msg.type === 'mp_miss') {
     if (!G || !G.other || !G.other.remote) return;
     const n = G.other.notes[msg.ni];
-    if (n && !n.st) n.st = -1;
+    if (n && !n.st) {
+      n.st = -1;
+      if (G.other.fading) { n.missT = G.t; G.other.fading.push(n) }
+    }
   } else if (msg.type === 'mp_state') {
     mp.peerScore = +msg.score || 0;
     mp.peerCombo = msg.combo | 0;
@@ -584,6 +592,8 @@ function uiSound(type) {
 }
 function soundCue(type, rank = 'A') {
   if (type === 'hit' && !cfg.hitSfx) return;
+  if (type === 'miss' && !cfg.missSfx) return;
+  if (type === 'milestone' && !cfg.comboFx) return;
   if (!sfxCtx) return;
   if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(error => console.error('Could not resume sound effects:', error));
   const now = sfxCtx.currentTime;
@@ -595,6 +605,29 @@ function soundCue(type, rank = 'A') {
     oscillator.connect(gain); gain.connect(sfxCtx.destination);
     oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() };
     oscillator.start(now); oscillator.stop(now + .06);
+    return;
+  }
+  if (type === 'miss') {
+    const oscillator = sfxCtx.createOscillator(), gain = sfxCtx.createGain();
+    oscillator.type = 'sawtooth';
+    oscillator.frequency.setValueAtTime(195, now); oscillator.frequency.exponentialRampToValueAtTime(88, now + .085);
+    gain.gain.setValueAtTime(.0001, now); gain.gain.exponentialRampToValueAtTime(.13, now + .004); gain.gain.exponentialRampToValueAtTime(.0001, now + .095);
+    oscillator.connect(gain); gain.connect(sfxCtx.destination);
+    oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() };
+    oscillator.start(now); oscillator.stop(now + .1);
+    return;
+  }
+  if (type === 'milestone') {
+    const tones = [[1046.5, 0, .14, .12], [1567.98, .048, .22, .14]];
+    for (const [freq, delay, dur, level] of tones) {
+      const start = now + delay, oscillator = sfxCtx.createOscillator(), gain = sfxCtx.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(.0001, start); gain.gain.exponentialRampToValueAtTime(level, start + .006); gain.gain.exponentialRampToValueAtTime(.0001, start + dur);
+      oscillator.connect(gain); gain.connect(sfxCtx.destination);
+      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect() };
+      oscillator.start(start); oscillator.stop(start + dur + .01);
+    }
     return;
   }
   const notes = (rank === 'S' || rank === 'A' || rank === 'B')
@@ -678,14 +711,24 @@ function pick(i) {
 }
 function preview() {
   if (mode !== 'home' || !sel) return;
+  const previewSong = sel;
   setVideo(sel, detail => {
-    if (mode !== 'home') return;
+    if (mode !== 'home' || sel !== previewSong) return;
+    showHomeBg(false);
     const hint = location.protocol === 'file:' ? 'Run the app on a local server; file:// may block video.' : 'Check the vids/ file name (exact case), and re-encode to H.264/AAC mp4 if other devices cannot play it.';
     $('#info').insertAdjacentHTML('beforeend', `<p class="recordError">Video could not load (${detail}). ${hint}</p>`);
   });
+  if (isAudioOnly(sel)) showHomeBg(false);
+  else hideHomeBg();
   vid.loop = true; vid.muted = !mediaUnlocked; vid.volume = cfg.vol * .55;
   vid.onerror = null;
-  vid.onloadedmetadata = () => { vid.currentTime = sel.preview < vid.duration - 8 ? sel.preview : 0 };
+  vid.onloadedmetadata = () => {
+    if (mode === 'home' && sel === previewSong) {
+      if (vid.videoWidth === 0) showHomeBg(false);
+      else hideHomeBg();
+    }
+    vid.currentTime = previewSong.preview < vid.duration - 8 ? previewSong.preview : 0;
+  };
   vid.play().catch(() => {});
 }
 $('#q').oninput = renderList;
@@ -746,7 +789,7 @@ function cleanupGame(g) {
   if (g.cleanupStart) g.cleanupStart();
   if (g.timers) { g.timers.forEach(clearTimeout); g.timers.length = 0 }
 }
-function home() { cleanupGame(G); G = null; vid.classList.remove('audioOnly'); $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); preview() }
+function home() { cleanupGame(G); G = null; vid.classList.remove('audioOnly'); bgEl.style.transform = ''; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); syncHomeBg(); preview() }
 
 /* ---------- chart recorder ---------- */
 // ---------- chart import: .fnfc, FNF .json (classic / Psych / v-slice), osu!mania .osu / .osz ----------
@@ -1204,7 +1247,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
       notes: parseNotes(vs[ovi].chart),
       holds: [null, null, null, null],
       heldKey: [false, false, false, false],
-      ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], x0: 0, lw: 0
+      ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], fading: [], x0: 0, lw: 0
     };
   } else if (cfg.otherVar !== 'off' && vs.length > 1) {
     const ovi = (vi + 1) % vs.length;
@@ -1216,12 +1259,12 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
       name: vs[ovi].name,
       notes: parseNotes(vs[ovi].chart),
       holds: [null, null, null, null],
-      ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], x0: 0, lw: 0
+      ni: 0, pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], fading: [], x0: 0, lw: 0
     };
   }
   const allNotes = other ? notes.concat(other.notes) : notes;
   const g = G = {
-    s, vi, notes, other, holds: [null, null, null, null], timers: [], cleanupStart: null,
+    s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null,
     end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, frameNow: 0, ni: 0, state: 'count',
     score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [],
     pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true,
@@ -1253,6 +1296,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
   $('#ttl').textContent = `${s.title} — ${s.artist}${varLabel(s, vi)}`;
   $cb.textContent = ''; $jd.style.opacity = 0; $sc.textContent = '0'; $ac.textContent = '100.0%'; $prog.style.transform = 'scaleX(0)';
   lastJdText = ''; lastJdSub = ''; $jdTxt.nodeValue = ''; $jdSub.textContent = ''; $jdSub.hidden = true;
+  clearMilestoneUI();
   if (jdAnim) { jdAnim.cancel(); jdAnim = null }
   if (cbAnim) { cbAnim.cancel(); cbAnim = null }
   const seq = ['3', '2', '1', 'GO'], el = $('#count'); let i = 0;
@@ -1269,7 +1313,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
 }
 
 /* ---------- judgement ---------- */
-const $cv = $('#cv'), $disc = $('#disc'), $prog = $('#prog'), $sc = $('#sc'), $ac = $('#ac'), $jd = $('#jd'), $cb = $('#cb');
+const $cv = $('#cv'), $disc = $('#disc'), $prog = $('#prog'), $sc = $('#sc'), $ac = $('#ac'), $jd = $('#jd'), $cb = $('#cb'), $cbMile = $('#cbMile');
 const $game = $('#game'), $pause = $('#pause'), $bgCustomModal = $('#bgCustomModal'), $noteCustomModal = $('#noteCustomModal'), $settings = $('#settings'), $mpModal = $('#mpModal'), $mpReady = $('#mpReady');
 const cvCtx = $cv.getContext('2d', { alpha: true }), discCtx = $disc.getContext('2d');
 let pvCtx = null;
@@ -1283,11 +1327,49 @@ function updateViewportMetrics() {
 addEventListener('resize', updateViewportMetrics, { passive: true });
 const $jdTxt = document.createTextNode(''), $jdSub = document.createElement('small');
 $jd.textContent = ''; $jd.append($jdTxt, $jdSub);
-let jdAnim = null, cbAnim = null, lastJdText = '', lastJdSub = '', lastJdCol = '', lastJdGlow = '';
+let jdAnim = null, cbAnim = null, mileAnim = null, mileTimer = null, lastJdText = '', lastJdSub = '', lastJdCol = '', lastJdGlow = '';
 const JD_KF = [{ opacity: 0, transform: 'translateY(16px) scale(.6) skewX(-8deg)' }, { opacity: 1, transform: 'scale(1.12)', offset: .22 }, { opacity: 1, transform: 'scale(1)', offset: .7 }, { opacity: 0, transform: 'translateY(-10px)' }];
 const JD_OPT = { duration: 700, fill: 'forwards' };
 const CB_KF = [{ transform: 'scale(1.3)' }, { transform: 'scale(1)' }];
 const CB_OPT = { duration: 200, easing: 'ease-out' };
+const MILE_KF = [
+  { opacity: 0, transform: 'translateY(8px) scale(.84)' },
+  { opacity: 1, transform: 'scale(1.06)', offset: .18 },
+  { opacity: 1, transform: 'scale(1)', offset: .78 },
+  { opacity: 0, transform: 'translateY(-6px) scale(.96)' }
+];
+const MILE_OPT = { duration: 1150, fill: 'forwards', easing: 'cubic-bezier(.2,.9,.2,1)' };
+const isComboMilestone = c => c === 100 || (c >= 200 && c % 200 === 0);
+function clearMilestoneUI() {
+  clearTimeout(mileTimer); mileTimer = null;
+  if (mileAnim) { mileAnim.cancel(); mileAnim = null }
+  $cb.classList.remove('mile');
+  $cbMile.hidden = true;
+}
+function triggerComboMilestone(combo) {
+  if (!cfg.comboFx) return;
+  soundCue('milestone');
+  $cb.classList.add('mile');
+  $cbMile.textContent = `${combo} STREAK`;
+  $cbMile.hidden = false;
+  if (mileAnim) mileAnim.cancel();
+  mileAnim = $cbMile.animate(MILE_KF, MILE_OPT);
+  clearTimeout(mileTimer);
+  mileTimer = setTimeout(() => { $cb.classList.remove('mile'); $cbMile.hidden = true; }, 1150);
+  for (let l = 0; l < 4; l++) pulseNoteViz(l, .75);
+  if (L.lw > 0) {
+    const leftX = Math.max(12, L.x0 - 10), rightX = Math.min(W - 12, L.x0 + L.lw * 4 + 10);
+    const y = L.ry;
+    for (const sx of [leftX, rightX]) {
+      const dirX = sx < W / 2 ? -1 : 1;
+      for (let i = 0; i < 10; i++) {
+        const a = (dirX < 0 ? Math.PI : 0) + (Math.random() - .5) * 1.4, sp = 140 + Math.random() * 340;
+        pushP({ k: 0, x: sx, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 90, l: 0, m: .42 + Math.random() * .32, col: i % 3 === 0 ? '#fff' : '#ffc83d', s: 2 });
+      }
+      pushP({ k: 1, x: sx, y, l: 0, m: .5, col: '#ffc83d', r: 10, R: L.lw * 1.1, w: 3.5 });
+    }
+  }
+}
 const noteViz = new Float32Array(64), noteVizLane = new Uint8Array(64);
 let vizActive = false;
 function pulseNoteViz(lane, strength = 1) {
@@ -1341,6 +1423,7 @@ function hit(n, e) {
   pulseNoteViz(n.l, q === 2 ? 1 : .72);
   burst(n.l, q); G.fl[n.l] = 1; pulseV = q === 2 ? 1 : .4;
   judge(q === 2 ? 'PERFECT' : 'OK', q === 2 ? '#efe4d0' : 'rgba(239,228,208,.6)', C[n.l], q === 2 ? '' : e < 0 ? 'early' : 'late'); bumpCombo(true);
+  if (isComboMilestone(G.combo)) triggerComboMilestone(G.combo);
 }
 function endHold(lane, evTime = 0) {
   if (!G || !G.holds[lane]) return;
@@ -1348,8 +1431,11 @@ function endHold(lane, evTime = 0) {
   const n = G.holds[lane]; G.holds[lane] = null;
   const ni = n.idx;
   if (nowT - audioOffsetMs() < n.t + n.dur - OKW) {
-    n.st = -1; G.m++; G.combo = 0; G.red = 1;
+    n.st = -1; n.missT = G.t; G.fading.push(n);
+    G.m++; G.combo = 0; G.red = 1;
+    soundCue('miss');
     if (G.other && G.other.remote) mpSend({ type: 'mp_hold_end', ni, l: lane, ok: false });
+    clearMilestoneUI();
     judge('MISS', '#ff4a1c', '#ff4a1c', 'released hold'); bumpCombo(); return;
   }
   const q = n.hq || 2; n.st = q; G[q === 2 ? 'p' : 'o']++; G.combo++; G.max = Math.max(G.max, G.combo);
@@ -1358,12 +1444,15 @@ function endHold(lane, evTime = 0) {
   pulseNoteViz(lane, .95);
   burst(lane, q); G.fl[lane] = 1; pulseV = 1;
   judge(q === 2 ? 'HOLD' : 'OK', q === 2 ? '#efe4d0' : 'rgba(239,228,208,.6)', C[lane], 'complete'); bumpCombo(true);
+  if (isComboMilestone(G.combo)) triggerComboMilestone(G.combo);
 }
 function miss(n, y, reason = '') {
-  n.st = -1; G.m++; G.combo = 0; G.red = 1;
+  n.st = -1; n.missT = G.t; G.fading.push(n);
+  G.m++; G.combo = 0; G.red = 1;
+  soundCue('miss');
   if (G.other && G.other.remote) mpSend({ type: 'mp_miss', ni: n.idx, l: n.l });
+  clearMilestoneUI();
   judge('MISS', '#ff4a1c', '#ff4a1c', reason); bumpCombo();
-  pushP({ k: 4, x: lx(n.l), y, l: 0, m: .7, vy: 320, sh: n.l });
 }
 function press(l, evTime = 0) {
   if (G.state !== 'play') return;
@@ -1781,7 +1870,7 @@ function getFlGrads(c, ry, dir, h, pal) {
   return flCache;
 }
 
-function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, pr, fl, e, s, h, tj, approach, pul, isAuto, palette = C, noteAlpha = isAuto ? .8 : 1, label, dpr }) {
+function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, fading, nowT, pr, fl, e, s, h, tj, approach, pul, isAuto, palette = C, noteAlpha = isAuto ? .8 : 1, label, dpr }) {
   const ryIntro = ry - dir * (1 - e) * 140, rr = lw * .3 * cfg.noteScale, maxHalfW = lw * .44;
   const holdBaseW = cfg.noteStyle === 'bars' ? Math.min(lw * .76, rr * 1.9) : rr * 1.2;
 
@@ -1843,6 +1932,24 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, pr, fl, e, s, h, t
 
   const sprites = getNoteSprites(rr, isAuto, palette, lw, dpr);
   const invApproachD = D / approach, fadeStart = approach - 160;
+  if (fading && fading.length) {
+    const MISS_FADE_MS = 380;
+    for (let i = fading.length; i--;) {
+      const n = fading[i];
+      const fade = 1 - (nowT - n.missT) / MISS_FADE_MS;
+      if (fade <= 0) { fading[i] = fading[fading.length - 1]; fading.pop(); continue }
+      const dtn = n.t - tj;
+      const y = ry + dir * dtn * invApproachD;
+      const tailY = n.dur ? y + dir * n.dur * invApproachD : y;
+      if (dtn < 0 && ((y < -sprites.half && tailY < -sprites.half) || (y > h + sprites.half && tailY > h + sprites.half))) {
+        fading[i] = fading[fading.length - 1]; fading.pop(); continue;
+      }
+      const a = fade * .85 * noteAlpha * e, x = x0 + (n.l + .5) * lw;
+      if (n.dur) drawHoldBody(c, x, y, tailY, holdBaseW, palette[n.l], a * .72, h);
+      c.globalAlpha = a;
+      c.drawImage(sprites.canvases[n.l], x - sprites.half, y - sprites.half, sprites.size, sprites.size);
+    }
+  }
   for (let i = ni, len = notes.length; i < len; i++) {
     const n = notes[i], dtn = n.t - tj; if (dtn > approach) break; if (n.st) continue;
     const y = ry + dir * dtn * invApproachD;
@@ -1933,8 +2040,8 @@ function drawGame(now) {
     }
   }
   if (G.state === 'play') {
-    if (!(G.vok && vid.readyState < 3)) G.t += dt;
-    if (G.vok && vid.currentTime > 0 && !vid.paused) { const d = mediaClockMs() - G.t; G.t += Math.abs(d) > 90 ? d : d * .08 }
+    if (G.vok && !vid.paused) G.t = mediaClockMs();
+    else if (G.frameNow) G.t += Math.max(0, now - G.frameNow);
     G.frameNow = now;
     if (G.t > G.end + 2500) finish();
     for (let l = 0; l < 4; l++) if (G.holds[l]) {
@@ -2018,14 +2125,14 @@ function drawGame(now) {
     const isRemote = !!G.other.remote;
     drawBoard(c, {
       x0: G.other.x0, lw: G.other.lw, ry: L.ry, dir: L.dir, D: L.D,
-      notes: G.other.notes, ni: G.other.ni, holds: G.other.holds, pr: G.other.pr, fl: G.other.fl,
+      notes: G.other.notes, ni: G.other.ni, holds: G.other.holds, fading: G.other.fading, nowT: G.t, pr: G.other.pr, fl: G.other.fl,
       e, s, h, tj, approach, pul, isAuto: true, palette: isRemote ? C : C_OTHER, noteAlpha: isRemote ? .85 : .64,
       label: G.otherLabel, dpr: r
     });
   }
   drawBoard(c, {
     x0: L.x0, lw: L.lw, ry: L.ry, dir: L.dir, D: L.D,
-    notes: G.notes, ni: G.ni, holds: G.holds, pr: G.pr, fl: G.fl,
+    notes: G.notes, ni: G.ni, holds: G.holds, fading: G.fading, nowT: G.t, pr: G.pr, fl: G.fl,
     e, s, h, tj, approach, pul, isAuto: false, palette: C, noteAlpha: 1,
     label: G.selfLabel, dpr: r
   });
@@ -2796,7 +2903,12 @@ addEventListener('keyup', e => {
 
 /* ---------- main loop ---------- */
 let last = performance.now();
-document.addEventListener('visibilitychange', () => { if (!document.hidden) last = performance.now() });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    last = performance.now();
+    if (G && G.state === 'play') G.frameNow = last;
+  }
+});
 function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
 syncFullscreenUI(); initMidi(); applyCfg(); renderList(); requestAnimationFrame(loop);
 })();

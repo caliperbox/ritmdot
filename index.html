@@ -20,7 +20,7 @@
     </div>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
-    <footer><button id="openSet">settings</button><button id="openMp">multiplayer</button><button id="shuffleSong">shuffle</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>↑ ↓ browse  ·  enter play</span></footer>
+    <footer><button id="openSet">settings</button><button id="openMp">multiplayer</button><button id="shuffleSong">shuffle</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>Calibration is Recommended</span></footer>
   </div>
   <div class="right"><canvas id="disc"></canvas><div id="info"></div></div>
 </section>
@@ -30,7 +30,7 @@
   <button id="mobilePause" aria-label="Pause game" title="Pause">Ⅱ</button>
   <button id="skipIntro" hidden>skip intro <small>space</small></button>
   <div id="prog"></div>
-  <div id="hl"><div id="jd"></div><div id="cb"></div></div>
+  <div id="hl"><div id="jd"></div><div id="cb"></div><div id="cbMile" hidden></div></div>
   <div id="hr"><div id="sc">0</div><div id="ac">100.0%</div><div id="mpHud" hidden></div></div>
   <div id="ttl"></div><div id="count"></div>
 </section>
@@ -196,7 +196,6 @@
   <p class="lbl">note style · <span id="noteStyleLabel">Geometry</span></p><button id="openNoteCustom">customize notes ▸</button>
   <p class="lbl">background images (audio-only songs)</p><button id="openBgCustom">customize background &#9656;</button>
   <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
-  <p class="lbl">note hit sfx</p><button id="hitSfx">off</button>
   <p class="lbl">show fps</p><button id="showFps">off</button>
   <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
   <button id="closeSet">done</button>
@@ -216,6 +215,9 @@
     <p class="lbl">splash range <span id="splashIntensityV"></span></p><input id="splashIntensity" type="range" min=".25" max="1.75" step=".05">
     <p class="lbl">strumline width <span id="laneWidthV"></span></p><input id="laneWidth" type="range" min=".6" max="1.5" step=".05">
     <p class="lbl">strumline opacity <span id="ncLaneAlphaV"></span></p><input id="ncLaneAlpha" type="range" min="0" max="1" step=".02">
+    <p class="lbl">note hit sfx</p><button id="hitSfx">off</button>
+    <p class="lbl">note miss sfx</p><button id="missSfx">on</button>
+    <p class="lbl">combo milestone effect &amp; sfx</p><button id="comboFx">on</button>
     <div class="recordActions">
       <button id="resetNoteCustom">reset default</button>
       <button id="closeNoteCustom">done</button>

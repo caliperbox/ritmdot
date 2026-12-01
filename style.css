@@ -52,6 +52,8 @@ footer button:hover{color:var(--red)}
 #jd{font:800 clamp(30px,4.4vw,60px)/1 var(--d);letter-spacing:-.03em;font-style:italic;min-height:1em;opacity:0;will-change:transform,opacity}
 #jd small{display:block;font:400 13px var(--m);letter-spacing:.2em;text-transform:uppercase;opacity:.6;font-style:normal}
 #cb{font:800 clamp(80px,11vw,170px)/.9 var(--d);letter-spacing:-.06em;color:transparent;-webkit-text-stroke:2px var(--bone);will-change:transform}
+#cb.mile{-webkit-text-stroke-color:#ffc83d}
+#cbMile{display:inline-block;margin-top:6px;padding:4px 12px;border:1px solid #ffc83d;border-radius:99px;background:rgba(15,12,11,.82);color:#ffc83d;font:800 13px var(--d);letter-spacing:.14em;text-transform:uppercase;will-change:transform,opacity}
 #hr{position:absolute;right:5vw;top:5vh;text-align:right}
 #sc{font:800 clamp(40px,5vw,70px)/1 var(--d);font-variant-numeric:tabular-nums;letter-spacing:-.04em;contain:layout style}#ac{color:var(--mute);margin-top:4px}
 #mpHud{margin-top:10px;padding-top:8px;border-top:1px solid rgba(239,228,208,.2);color:var(--bone);font-size:12px;letter-spacing:.08em}
@@ -267,7 +269,9 @@ select.textInput{font:inherit}
   .rs{width:67vw}
 }
 
-#bgImg{position:fixed;inset:-6%;background:center/cover no-repeat;opacity:0;pointer-events:none;will-change:transform;contain:strict}
+#bgImg{position:fixed;inset:-6%;background:center/cover no-repeat;opacity:0;pointer-events:none;will-change:transform,opacity;contain:strict;transition:opacity .45s ease}
+.home #bgImg{transition:opacity .45s ease,transform 1.4s var(--ez)}
+.home #bgImg.on{opacity:.52;filter:blur(8px) saturate(1.25);transform:scale(1.04)}
 .game #bgImg.on{opacity:var(--dim)}
 #fps{position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:90;padding:3px 10px;border-radius:99px;background:rgba(15,12,11,.6);color:#4fe3b0;font:500 11px var(--m);letter-spacing:.08em;pointer-events:none;contain:layout style}
 #bgCustomModal{z-index:25}
