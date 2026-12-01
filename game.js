@@ -134,6 +134,7 @@ function startVideo(g, tries = 0) {
   vid.play().then(() => {
     if (G !== g) return;
     g.frameNow = performance.now(); g.state = 'play'; vid.muted = false;
+    trackVideoClock(g);
     $('#ttl').textContent = `${g.s.title} — ${g.s.artist}${varLabel(g.s, g.vi)}`;
   }).catch(error => {
     if (G !== g) return;
@@ -157,6 +158,33 @@ const applyCfg = () => B.style.setProperty('--dim', cfg.dim);
 const videoSource = s => videoUrls.get(s.id) || `vids/${s.video}`;
 function mediaClockMs() {
   return Math.max(0, vid.currentTime * 1000 - audioOutputDelay(ctxA || sfxCtx));
+}
+function trackVideoClock(g) {
+  if (!vid.requestVideoFrameCallback || vid.paused || g.videoFramePending) return;
+  g.videoFramePending = true;
+  vid.requestVideoFrameCallback((now, metadata) => {
+    g.videoFramePending = false;
+    if (G !== g) return;
+    g.videoFrameClock = {
+      mediaMs: Math.max(0, metadata.mediaTime * 1000 - audioOutputDelay(ctxA || sfxCtx)),
+      perfMs: metadata.expectedDisplayTime || now,
+      rate: vid.playbackRate || 1
+    };
+    if (!vid.paused) trackVideoClock(g);
+  });
+}
+function gameplayMediaClockMs(g, now) {
+  const frame = g.videoFrameClock;
+  if (frame) return Math.max(0, frame.mediaMs + Math.max(0, now - frame.perfMs) * frame.rate);
+  const target = mediaClockMs();
+  if (g.mediaClockSmooth === undefined || Math.abs(target - g.mediaClockSmooth) > 150) {
+    g.mediaClockSmooth = target;
+  } else {
+    const elapsed = Math.max(0, now - (g.mediaClockAt === undefined ? now : g.mediaClockAt));
+    g.mediaClockSmooth += (target - g.mediaClockSmooth) * (1 - Math.exp(-elapsed / 35));
+  }
+  g.mediaClockAt = now;
+  return g.mediaClockSmooth;
 }
 function accurateGameClockMs(evTime = 0) {
   if (!G) return 0;
@@ -1317,11 +1345,11 @@ const $cv = $('#cv'), $disc = $('#disc'), $prog = $('#prog'), $sc = $('#sc'), $a
 const $game = $('#game'), $pause = $('#pause'), $bgCustomModal = $('#bgCustomModal'), $noteCustomModal = $('#noteCustomModal'), $settings = $('#settings'), $mpModal = $('#mpModal'), $mpReady = $('#mpReady');
 const cvCtx = $cv.getContext('2d', { alpha: true }), discCtx = $disc.getContext('2d');
 let pvCtx = null;
-let viewW = innerWidth, viewH = innerHeight, viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1 : 2), gameRectLeft = 0;
+let viewW = innerWidth, viewH = innerHeight, viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2), gameRectLeft = 0;
 function updateViewportMetrics() {
   viewW = $cv.clientWidth || innerWidth;
   viewH = $cv.clientHeight || innerHeight;
-  viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1 : 2);
+  viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2);
   gameRectLeft = 0;
 }
 addEventListener('resize', updateViewportMetrics, { passive: true });
@@ -1728,7 +1756,7 @@ function drawHoldBody(c, x, yStart, yEnd, holdW, col, alpha, hLimit = Infinity) 
   }
 }
 function fit(cv) {
-  const maxRatio = isCoarse ? 1 : 2, r = Math.min(devicePixelRatio || 1, maxRatio), w = cv.clientWidth, h = cv.clientHeight;
+  const maxRatio = isCoarse ? 1.5 : 2, r = Math.min(devicePixelRatio || 1, maxRatio), w = cv.clientWidth, h = cv.clientHeight;
   const pixelW = Math.round(w * r), pixelH = Math.round(h * r);
   if (cv.width !== pixelW || cv.height !== pixelH) { cv.width = pixelW; cv.height = pixelH }
   return [w, h, r];
@@ -2040,7 +2068,7 @@ function drawGame(now) {
     }
   }
   if (G.state === 'play') {
-    if (G.vok && !vid.paused) G.t = mediaClockMs();
+    if (G.vok && !vid.paused) G.t = gameplayMediaClockMs(G, now);
     else if (G.frameNow) G.t += Math.max(0, now - G.frameNow);
     G.frameNow = now;
     if (G.t > G.end + 2500) finish();
@@ -2265,7 +2293,11 @@ function togglePause(fromButton = false) {
     $('#pause').classList.add('on'); uiSound('confirm');
   } else if ($('#pause').classList.contains('on')) {
     if (!fromButton) uiSound('back');
-    if (!isMp) { G.state = 'play'; vid.play().catch(() => {}); }
+    if (!isMp) {
+      const g = G;
+      G.state = 'play';
+      vid.play().then(() => trackVideoClock(g)).catch(error => console.error('Could not resume song video:', error));
+    }
     $('#pause').classList.remove('on');
   }
 }
