@@ -1141,6 +1141,27 @@ function skipIntro() {
   skipBtn().hidden = true;
   return true;
 }
+/* ---------- auto-hide HUD during empty parts of the chart ---------- */
+const HUD_LEAD = 2000, HUD_DELAY = 500, HUD_MIN = 2000;
+// Returns [hideFrom, showAt] windows (ms) where neither chart has a note or an active hold.
+function buildHideGaps(g) {
+  const lead = Math.max(HUD_LEAD, APP / cfg.speed + 600);
+  const all = g.other ? g.notes.concat(g.other.notes) : g.notes;
+  const iv = all.map(n => [n.t, n.t + n.dur]).sort((a, b) => a[0] - b[0]);
+  const gaps = []; let cover = null;
+  for (const [a, b] of iv) {
+    if (cover === null) gaps.push([-1e9, a - lead]);
+    else if (a > cover) gaps.push([cover + HUD_DELAY, a - lead]);
+    cover = cover === null ? b : Math.max(cover, b);
+  }
+  return gaps.filter(x => x[1] - Math.max(0, x[0]) >= HUD_MIN);
+}
+function updateHud(tj) {
+  const g = G; if (!g || !g.gaps) return;
+  while (g.gi < g.gaps.length && g.gaps[g.gi][1] <= tj) g.gi++;
+  const gp = g.gaps[g.gi], hide = g.state === 'play' && !!gp && tj >= gp[0];
+  if (hide !== g.hudOff) { g.hudOff = hide; $('#game').classList.toggle('hudOff', hide) }
+}
 function syncSkipBtn() {
   const b = skipBtn(), on = canSkipIntro();
   if (b.hidden === on) b.hidden = !on;
@@ -1183,6 +1204,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
   const g = G = { s, vi, notes, other, holds: [null, null, null, null], timers: [], cleanupStart: null, end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, ni: 0, state: 'count', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true };
   updateMpHud();
   g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
+  g.gaps = buildHideGaps(g); g.gi = 0; g.hudOff = false; $('#game').classList.remove('hudOff');
   P.length = 0; vid.loop = false; vid.onloadedmetadata = () => {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   }; vid.onerror = null;
@@ -1783,6 +1805,7 @@ function drawGame() {
       }
     }
   }
+  updateHud(tj);
   syncSkipBtn();
   pulseV = Math.max(0, pulseV - s * 3.5); B.style.setProperty('--pu', Math.min(1, pul * .5 + pulseV).toFixed(3));
   $prog.style.transform = `scaleX(${Math.min(1, G.t / G.end)})`;

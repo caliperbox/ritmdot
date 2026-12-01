@@ -285,3 +285,8 @@ select.textInput{font:inherit}
 .bgCheck input{accent-color:var(--red);width:16px;height:16px}
 #bgFile{width:100%;color:var(--mute);font:inherit}
 @media(max-width:600px){.bgGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* auto-hide HUD in empty chart sections: fades in .7s, out 1s */
+#cv,#hl,#hr,#ttl,#prog,#mobilePause{transition:opacity .7s ease}
+#game.hudOff #cv,#game.hudOff #hl,#game.hudOff #hr,#game.hudOff #ttl,#game.hudOff #prog,#game.hudOff #mobilePause{opacity:0;transition:opacity 1s ease}
