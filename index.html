@@ -20,7 +20,7 @@
     </div>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
-    <footer><button id="openSet">settings</button><button id="openMp">multiplayer</button><button id="shuffleSong">shuffle</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>Calibration is Recommended</span></footer>
+    <footer><button id="openSet">settings &amp; controls</button><button id="openMp">multiplayer</button><button id="shuffleSong">shuffle</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>New? Settings explain controls, timing &amp; visuals.</span><span>Calibration is Recommended</span></footer>
   </div>
   <div class="right"><canvas id="disc"></canvas><div id="info"></div></div>
 </section>
@@ -183,21 +183,36 @@
 
 <section id="settings" class="screen ov"><div class="box wide">
   <h2>settings</h2>
+  <p class="settingsIntro">New here? These options change how the game looks and feels. Your changes save automatically.</p>
   <p class="lbl">key & midi binds — click a lane, press a key or midi note</p><div id="keys"></div>
+  <p class="settingHelp">The four lanes use A, S, K and L by default. Click a lane to change its key, or connect a MIDI device to bind notes.</p>
   <p id="midiStatus" class="recordHint"></p>
   <button id="clearMidi" class="var" hidden>clear midi binds</button>
   <p class="lbl">volume</p><input id="vol" type="range" min="0" max="1" step=".05">
+  <p class="settingHelp">Adjust the song volume.</p>
   <p class="lbl">video brightness</p><input id="dim" type="range" min="0" max=".8" step=".02">
+  <p class="settingHelp">Dim the video behind the notes.</p>
   <p class="lbl">strumline opacity <span id="laneAlphaV"></span></p><input id="laneAlpha" type="range" min="0" max="1" step=".02">
+  <p class="settingHelp">Change how visible the note lanes are.</p>
   <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
+  <p class="settingHelp">If notes feel out of sync with the music, adjust this or use calibration.</p>
   <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
-  <p class="lbl">scroll direction</p><button id="scrollDir">upscroll</button>
+  <p class="settingHelp">Change how quickly notes travel.</p>
+  <p class="lbl">scroll direction</p><button id="scrollDir">downscroll</button>
+  <p class="settingHelp">Choose whether notes travel down or up the screen.</p>
+  <p class="lbl">multiplayer chart layout</p><button id="mpLayout">side-by-side</button>
+  <p class="settingHelp">Middle-scroll priority keeps your chart centered and makes your partner’s chart smaller.</p>
   <p class="lbl">note style · <span id="noteStyleLabel">Geometry</span></p><button id="openNoteCustom">customize notes ▸</button>
+  <p class="settingHelp">Change note shapes, size, effects and lane appearance.</p>
   <p class="lbl">background images (audio-only songs)</p><button id="openBgCustom">customize background &#9656;</button>
+  <p class="settingHelp">Choose images to show behind songs that have no video.</p>
   <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
+  <p class="settingHelp">Play another chart variation when one is available.</p>
   <p class="lbl">show fps</p><button id="showFps">off</button>
+  <p class="settingHelp">Show the game’s frame rate while playing.</p>
   <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
+  <p class="settingHelp">Use fullscreen to give the game more screen space.</p>
   <button id="closeSet">done</button>
 </div></section>
 

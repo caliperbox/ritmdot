@@ -12,7 +12,7 @@ const NOTE_STYLES = [
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
 const BASE_AUDIO_OFFSET = 150;
 const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: false, otherVar: 'off', perfectSplash: true, splashIntensity: 1, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: 1, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 if (typeof cfg.perfectSplash !== 'boolean') cfg.perfectSplash = true;
@@ -32,7 +32,7 @@ if (!HOLD_STYLES.includes(cfg.holdStyle)) cfg.holdStyle = 'solid';
 if (typeof cfg.laneWidth !== 'number' || !Number.isFinite(cfg.laneWidth)) cfg.laneWidth = 1;
 cfg.laneWidth = Math.max(.6, Math.min(1.5, cfg.laneWidth));
 if (typeof cfg.bgSel !== 'string') cfg.bgSel = null;
-cfg.bgShuffle = !!cfg.bgShuffle; cfg.bgReact = cfg.bgReact !== false; cfg.showFps = !!cfg.showFps;
+cfg.bgShuffle = !!cfg.bgShuffle; cfg.bgReact = cfg.bgReact !== false; cfg.showFps = !!cfg.showFps; cfg.mpFocus = !!cfg.mpFocus;
 const coarseMQ = matchMedia('(pointer: coarse)');
 let isCoarse = coarseMQ.matches;
 if (coarseMQ.addEventListener) coarseMQ.addEventListener('change', e => { isCoarse = e.matches; if (typeof updateViewportMetrics === 'function') updateViewportMetrics() });
@@ -134,7 +134,6 @@ function startVideo(g, tries = 0) {
   vid.play().then(() => {
     if (G !== g) return;
     g.frameNow = performance.now(); g.state = 'play'; vid.muted = false;
-    trackVideoClock(g);
     $('#ttl').textContent = `${g.s.title} — ${g.s.artist}${varLabel(g.s, g.vi)}`;
   }).catch(error => {
     if (G !== g) return;
@@ -160,32 +159,11 @@ function mediaClockMs() {
   return Math.max(0, vid.currentTime * 1000 - audioOutputDelay(ctxA || sfxCtx));
 }
 function resetVideoClock(g) {
-  g.videoClockGeneration++;
-  g.videoFramePending = false;
-  g.videoFrameClock = null;
   g.mediaClockSmooth = undefined;
   g.mediaClockAt = undefined;
 }
-function trackVideoClock(g) {
-  if (!vid.requestVideoFrameCallback || vid.paused || g.videoFramePending) return;
-  const generation = g.videoClockGeneration;
-  g.videoFramePending = true;
-  vid.requestVideoFrameCallback((now, metadata) => {
-    if (G !== g || generation !== g.videoClockGeneration) return;
-    g.videoFramePending = false;
-    g.videoFrameClock = {
-      mediaMs: Math.max(0, metadata.mediaTime * 1000 - audioOutputDelay(ctxA || sfxCtx)),
-      perfMs: metadata.expectedDisplayTime || now,
-      rate: vid.playbackRate || 1
-    };
-    if (!vid.paused) trackVideoClock(g);
-  });
-}
 function gameplayMediaClockMs(g, now) {
-  const frame = g.videoFrameClock;
-  if (frame) return Math.max(0, frame.mediaMs + Math.max(0, now - frame.perfMs) * frame.rate);
-  // Audio-only fallback: currentTime updates in coarse steps on some devices, so free-run on
-  // performance.now() and only slew toward currentTime when it actually changes.
+  // Free-run between media clock updates so note motion stays smooth even when video frames drop.
   const target = mediaClockMs(), rate = vid.playbackRate || 1;
   if (g.mediaClockSmooth === undefined || g.mediaClockAt === undefined) {
     g.mediaClockSmooth = target; g.mediaClockRaw = target;
@@ -642,7 +620,7 @@ function soundCue(type, rank = 'A') {
   if (type === 'finish' && (rank === 'S' || rank === 'A')) {
     victoryAudio.pause();
     victoryAudio.currentTime = 0;
-    const playback = victoryAudio.play();
+    victoryAudio.volume = Math.min(1, cfg.vol * .6); const playback = victoryAudio.play();
     if (playback) playback.catch(error => console.error('Could not play S/A rank victory audio:', error));
     return;
   }
@@ -1300,6 +1278,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
     other = {
       remote: true,
       side: cfg.otherVar === 'left' ? 'left' : 'right',
+      focused: cfg.mpFocus,
       vi: ovi,
       name: mpSetup.peerName || 'Partner',
       varName: vs[ovi].name,
@@ -1324,7 +1303,6 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
   const allNotes = other ? notes.concat(other.notes) : notes;
   const g = G = {
     s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null,
-    videoClockGeneration: 0, videoFramePending: false,
     end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, frameNow: 0, ni: 0, state: 'count',
     score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [],
     pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true,
@@ -2048,23 +2026,47 @@ function drawGame(now) {
   const ry = cfg.down ? h - ryMargin : ryMargin, dir = cfg.down ? -1 : 1;
   const D = compactH ? (cfg.down ? ry + rrRef : h - ry + rrRef) : (cfg.down ? ry - 50 : h - ry - 50);
   if (G.other && G.other.remote) {
-    // Multiplayer: side-by-side dual board layout whenever landscape or enough width
-    const gap = w <= 800 ? Math.max(14, w * .03) : Math.max(32, w * .045);
-    const sideMargin = w <= 900 ? Math.max(8, w * .02) : Math.min(140, w * .11);
-    const lw = Math.min(Math.min(96, maxByHeight) * cfg.laneWidth, (w - gap - sideMargin * 2) / 8);
-    if (hasSpace && lw >= 36) {
-      const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
-      G.other.lw = lw;
-      if (G.other.side === 'left') {
-        G.other.x0 = totalX0;
-        L.lw = lw; L.x0 = totalX0 + boardW + gap; L.ry = ry; L.D = D; L.dir = dir;
+    if (G.other.focused) {
+      L.lw = singleLw; L.x0 = singleX0; L.ry = ry; L.D = D; L.dir = dir;
+      const gap = Math.max(16, singleLw * .3), edge = Math.max(10, w * .015);
+      const availLeft = singleX0 - gap - edge;
+      const availRight = w - (singleX0 + singleLw * 4) - gap - edge;
+      const order = G.other.side === 'left' ? ['left', 'right'] : ['right', 'left'];
+      let chosenSide = null, chosenAvail = 0;
+      if (hasSpace) {
+        for (const side of order) {
+          const av = side === 'left' ? availLeft : availRight;
+          if (av >= 64) { chosenSide = side; chosenAvail = av; break }
+        }
+      }
+      if (chosenSide) {
+        const olw = Math.min(singleLw * .42, chosenAvail / 4);
+        G.other.lw = olw; G.other.side = chosenSide;
+        G.other.x0 = chosenSide === 'left'
+          ? edge + (chosenAvail - olw * 4) / 2
+          : singleX0 + singleLw * 4 + gap + (chosenAvail - olw * 4) / 2;
       } else {
-        L.lw = lw; L.x0 = totalX0; L.ry = ry; L.D = D; L.dir = dir;
-        G.other.x0 = totalX0 + boardW + gap;
+        G.other.lw = 0;
       }
     } else {
-      G.other.lw = 0;
-      L.lw = singleLw; L.x0 = singleX0; L.ry = ry; L.D = D; L.dir = dir;
+      // Multiplayer: side-by-side dual board layout whenever landscape or enough width
+      const gap = w <= 800 ? Math.max(14, w * .03) : Math.max(32, w * .045);
+      const sideMargin = w <= 900 ? Math.max(8, w * .02) : Math.min(140, w * .11);
+      const lw = Math.min(Math.min(96, maxByHeight) * cfg.laneWidth, (w - gap - sideMargin * 2) / 8);
+      if (hasSpace && lw >= 36) {
+        const boardW = lw * 4, totalW = boardW * 2 + gap, totalX0 = (w - totalW) / 2;
+        G.other.lw = lw;
+        if (G.other.side === 'left') {
+          G.other.x0 = totalX0;
+          L.lw = lw; L.x0 = totalX0 + boardW + gap; L.ry = ry; L.D = D; L.dir = dir;
+        } else {
+          L.lw = lw; L.x0 = totalX0; L.ry = ry; L.D = D; L.dir = dir;
+          G.other.x0 = totalX0 + boardW + gap;
+        }
+      } else {
+        G.other.lw = 0;
+        L.lw = singleLw; L.x0 = singleX0; L.ry = ry; L.D = D; L.dir = dir;
+      }
     }
   } else {
     // Single-player: main board always stays dead-center at full size
@@ -2186,7 +2188,7 @@ function drawGame(now) {
     drawBoard(c, {
       x0: G.other.x0, lw: G.other.lw, ry: L.ry, dir: L.dir, D: L.D,
       notes: G.other.notes, ni: G.other.ni, holds: G.other.holds, fading: G.other.fading, nowT: G.t, pr: G.other.pr, fl: G.other.fl,
-      e, s, h, tj, approach, pul, isAuto: true, palette: isRemote ? C : C_OTHER, noteAlpha: isRemote ? .85 : .64,
+      e, s, h, tj, approach, pul, isAuto: true,       palette: isRemote ? (G.other.focused ? C_OTHER : C) : C_OTHER, noteAlpha: isRemote ? (G.other.focused ? .34 : .85) : .64,
       label: G.otherLabel, dpr: r
     });
   }
@@ -2308,23 +2310,54 @@ function victorySequence(g, rank, rc) {
   const root = $('#results'), wrap = root.querySelector('.rwrap'), rk = root.querySelector('.rk');
   if (!wrap || !rk) { soundCue('finish', rank); return }
   const RC = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' };
-  const order = ['D', 'C', 'B', 'A', 'S'], target = order.indexOf(rank);
+  const order = ['D', 'C', 'B', 'A', 'S'];
   const POW = { S: 1.6, A: 1.25, B: .9, C: .6, D: .45 }[rank];
   const RAYS = { S: .5, A: .4, B: .3, C: .15, D: 0 }[rank];
+  const HOLD = { S: 2400, A: 2200, B: 1700, C: 1300, D: 1200 }[rank];
   const PAL = rank === 'D' ? ['#ff4a1c', '#ff8a5c', '#b8300f'] : rank === 'C' ? ['#efe4d0', '#ffc83d', '#ffffff'] : [rc, '#ffc83d', '#4fe3b0', '#6aa8ff', '#ff6bd0', '#ffffff'];
-  const cv = document.createElement('canvas'); cv.id = 'vfx'; root.appendChild(cv);
-  const c = cv.getContext('2d'), parts = [], tl = [];
+  const SPIN = 3400, LEAD = 250, NI = 34, P0 = 29, T = 2;
   const rnd = Math.random, pick = a => a[(rnd() * a.length) | 0];
-  const T_SUS = 1750, N = 15, dly = i => 38 + i * i * .65;
-  let cum = 0; const cums = [];
-  for (let i = 0; i < N; i++) { cums.push(cum); cum += dly(i) }
-  const T_REV = T_SUS + cums[N - 1] + 240;
-  const t0 = performance.now();
-  const V = { sus: false, revealed: false, charge: 0, rays: 0, raysT: 0, flash: 0, shk: 0, zoom: 0, dark: 0, darkT: 0, acc: 0, ringT: 0, amb: 0, ash: 0, rkT: 0, revAt: 0, cx: innerWidth * .3, cy: innerHeight / 2, col: rc, susAt: t0 + T_SUS, endAt: t0 + T_REV };
-  let w = innerWidth, h = innerHeight, dpr = 1, last = t0, vigKey = '', vig = null, rayKey = '', rayG = null;
-  const at = (ms, fn) => { const id = setTimeout(() => { if (G === g) fn() }, ms); tl.push(id); g.timers.push(id) };
+
+  const cv = document.createElement('canvas'); cv.id = 'vfx';
+  const stage = document.createElement('div'); stage.id = 'rkStage';
+  const reel = document.createElement('div'); reel.id = 'reel';
+  const track = document.createElement('div'); track.id = 'reelTrack';
+  reel.appendChild(track); stage.appendChild(reel); root.appendChild(stage); root.appendChild(cv);
+  const c = cv.getContext('2d'), parts = [];
+
+  const seq = [];
+  for (let j = 0; j < NI; j++) { let L; do { L = order[(rnd() * 5) | 0] } while (j && L === seq[j - 1]); seq.push(L) }
+  seq[T] = rank;
+  for (const j of [T - 1, T + 1]) {
+    const nb = seq[j === T - 1 ? j - 1 : j + 1]; let L;
+    do { L = order[(rnd() * 5) | 0] } while (L === rank || L === nb);
+    seq[j] = L;
+  }
+  const items = seq.map(L => {
+    const el = document.createElement('span');
+    el.textContent = L; el.style.color = RC[L]; el.style.textShadow = '0 0 70px ' + RC[L] + '88';
+    track.appendChild(el); return el;
+  });
+
+  const V = { p: P0, landed: false, aside: false, placed: false, charge: 0, rays: 0, raysT: 0, flash: 0, shk: 0, zoom: 0, dark: 0, darkT: .8, acc: 0, ringT: 0, amb: 0, ash: 0, rkT: 0, revAt: 0, cx: innerWidth / 2, cy: innerHeight / 2, col: RC[seq[P0]], lastC: -1, lastTickAt: 0, spinStart: performance.now() + LEAD };
+  let w = innerWidth, h = innerHeight, dpr = 1, fs = 300, step = 190, last = performance.now(), vigKey = '', vig = null, rayKey = '', rayG = null;
+
+  const measure = () => { fs = parseFloat(getComputedStyle(rk).fontSize) || 300; step = fs * .64; stage.style.setProperty('--fs', fs + 'px') };
+  const render = p => {
+    track.style.transform = 'translate3d(' + (w / 2 - (p + .5) * step).toFixed(2) + 'px,0,0)';
+    const lo = Math.max(0, Math.floor(p) - 4), hi = Math.min(NI - 1, Math.ceil(p) + 4);
+    for (let j = lo; j <= hi; j++) {
+      const d = Math.abs(j - p), o = Math.max(0, 1 - d * .34), sc = 1 - Math.min(d, 1.5) * .16, el = items[j];
+      el.style.opacity = o.toFixed(3); el.style.transform = 'scale(' + sc.toFixed(3) + ')';
+    }
+  };
+  measure(); render(P0);
+  const onResize = () => { if (!cv.isConnected) { removeEventListener('resize', onResize); return } w = innerWidth; measure(); if (!V.landed) render(V.p) };
+  addEventListener('resize', onResize);
+
+  const at = (ms, fn) => { const id = setTimeout(() => { if (G === g) fn() }, ms); g.timers.push(id) };
   const add = p => { if (parts.length < 1100) parts.push(p) };
-  const center = () => { const r = rk.getBoundingClientRect(); if (r.width) { V.cx = r.left + r.width / 2; V.cy = r.top + r.height / 2 } };
+  const center = () => { const r = reel.getBoundingClientRect(); if (r.width) { V.cx = r.left + r.width / 2; V.cy = r.top + r.height / 2 } };
 
   const firework = (x, y) => {
     const col = pick(PAL), ring = rnd() < .5, n = Math.round(60 * (isCoarse ? .7 : 1));
@@ -2348,23 +2381,28 @@ function victorySequence(g, rank, rc) {
   };
   const rain = n => { for (let i = 0; i < n; i++) confetti(rnd() * w, -20 - rnd() * 60, Math.PI / 2, 120, 1, 1.2) };
 
-  const setLetter = i => {
-    const L = order[((target - (N - 1 - i)) % 5 + 5) % 5], col = RC[L];
-    spinTick(i / (N - 1), i === N - 1); V.col = col; rk.textContent = L; rk.style.color = col; rk.style.textShadow = '0 0 70px ' + col + '88';
+  const aside = () => {
+    if (V.aside || !V.landed) return;
+    V.aside = true; V.shk = 0; V.zoom = 0; wrap.style.transform = ''; stage.style.transform = '';
+    const a = reel.getBoundingClientRect(), b = rk.getBoundingClientRect();
+    const dx = b.left + b.width / 2 - (a.left + a.width / 2), dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    const mv = reel.animate([{ transform: 'translate(0px,0px)' }, { transform: 'translate(' + dx + 'px,' + dy + 'px)' }], { duration: 950, easing: 'cubic-bezier(.65,0,.2,1)', fill: 'forwards' });
+    at(420, () => wrap.classList.add('revealed'));
+    const place = () => { if (V.placed) return; V.placed = true; wrap.classList.add('placed'); stage.classList.add('done') };
+    mv.onfinish = place; at(1100, place);
   };
-  const startSus = () => {
-    V.sus = true; V.darkT = .85;
-    rk.classList.add('spin'); wrap.classList.add('charging'); setLetter(0);
-    for (let i = 1; i < N; i++) at(cums[i], () => setLetter(i));
-  };
-  const reveal = () => {
-    if (V.revealed) return;
-    V.revealed = true; V.sus = false; tl.forEach(clearTimeout); tl.length = 0;
-    rk.classList.remove('spin'); rk.textContent = rank; rk.style.color = rc; rk.style.textShadow = '0 0 80px ' + rc + '77';
-    wrap.classList.remove('charging'); wrap.classList.add('revealed'); rk.classList.add('land');
-    center();
-    const x = V.cx, y = V.cy, mn = Math.min(w, h), big = Math.max(w, h);
+
+  const land = () => {
+    if (V.landed) return;
+    V.landed = true; V.p = T; render(T);
+    const cur = items[T];
+    cur.classList.add('cur'); reel.classList.add('landed');
+    cur.style.color = rc; cur.style.textShadow = '0 0 80px ' + rc + '77'; cur.style.opacity = 1; cur.style.transform = 'scale(1)';
+    cur.animate([{ transform: 'scale(.82)' }, { transform: 'scale(1.2)', offset: .3 }, { transform: 'scale(.97)', offset: .62 }, { transform: 'scale(1)' }], { duration: 750, easing: 'cubic-bezier(.2,1.2,.3,1)' });
+    spinTick(1, true);
     soundCue('finish', rank);
+    const x = w / 2, y = h / 2, mn = Math.min(w, h), big = Math.max(w, h);
+    V.cx = x; V.cy = y;
     V.flash = rank === 'D' ? .3 : rank === 'C' ? .5 : .9; V.shk = 22 * POW; V.zoom = .045 * POW; V.rays = 1; V.raysT = RAYS; V.darkT = 0; V.charge = 0; V.revAt = performance.now(); V.rkT = .6;
     add({ k: 1, x, y, l: 0, m: .9, col: rc, r: 20, R: big * .6 * (.7 + POW * .3), w: 16 });
     add({ k: 1, x, y, l: 0, m: 1.15, col: '#ffffff', r: 10, R: big * .5, w: 4 });
@@ -2391,24 +2429,42 @@ function victorySequence(g, rank, rc) {
     } else if (rank === 'C') {
       at(120, () => confetti(x, y, -Math.PI / 2, 700, 28, 2.4));
     }
+    at(HOLD, aside);
   };
-  root.onpointerdown = e => { if (!V.revealed && !e.target.closest('button')) reveal() };
-  at(T_SUS, startSus); at(T_REV, reveal);
+
+  root.onpointerdown = e => {
+    if (e.target.closest('button')) return;
+    if (!V.landed) V.spinStart = performance.now() - SPIN - 10;
+    else if (!V.aside) aside();
+  };
 
   const frame = now => {
-    if (G !== g || !cv.isConnected || !root.classList.contains('on')) { wrap.style.transform = ''; return }
+    if (G !== g || !cv.isConnected || !root.classList.contains('on')) { wrap.style.transform = ''; stage.style.transform = ''; return }
     const s = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
     dpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2); w = innerWidth; h = innerHeight;
     const pw = Math.round(w * dpr), ph = Math.round(h * dpr), mn = Math.min(w, h);
     if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph }
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
-    if (!V.revealed) center();
-    if (V.sus && !V.revealed) V.charge = Math.min(1, Math.max(0, (now - V.susAt) / (V.endAt - V.susAt)));
-    V.dark += (V.darkT - V.dark) * (1 - Math.exp(-s * (V.revealed ? 3 : 2.2)));
-    V.raysT = V.revealed ? RAYS : V.charge * .3;
-    V.rays += (V.raysT - V.rays) * (1 - Math.exp(-s * (V.revealed ? 1.1 : 5)));
 
-    if (V.sus && !V.revealed) {
+    const spinning = !V.landed;
+    if (spinning) {
+      const t = Math.min(1, Math.max(0, (now - V.spinStart) / SPIN));
+      V.charge = t;
+      V.p = T + (P0 - T) * Math.pow(1 - t, 2.2);
+      render(V.p);
+      const ci = Math.round(V.p);
+      if (ci !== V.lastC) {
+        if (V.lastC >= 0 && t > 0 && now - V.lastTickAt > 38) { V.lastTickAt = now; spinTick(t, false) }
+        V.lastC = ci; V.col = RC[seq[ci]] || rc;
+      }
+      if (t >= 1) land();
+    } else if (V.aside && !V.placed) center();
+
+    V.dark += (V.darkT - V.dark) * (1 - Math.exp(-s * (V.landed ? 3 : 2.2)));
+    V.raysT = V.landed ? RAYS : V.charge * .3;
+    V.rays += (V.raysT - V.rays) * (1 - Math.exp(-s * (V.landed ? 1.1 : 5)));
+
+    if (!V.landed && now > V.spinStart) {
       V.acc += s * (45 + V.charge * 190);
       while (V.acc >= 1) {
         V.acc -= 1;
@@ -2417,7 +2473,7 @@ function victorySequence(g, rank, rc) {
       V.ringT -= s;
       if (V.ringT <= 0) { V.ringT = .46 - V.charge * .3; add({ k: 21, l: 0, m: .6, col: V.col, r: mn * .55, R: 40, w: 4 + V.charge * 6 }) }
     }
-    if (V.revealed) {
+    if (V.landed) {
       V.amb += s * { S: 24, A: 18, B: 11, C: 5, D: 0 }[rank];
       while (V.amb >= 1) {
         V.amb -= 1;
@@ -2427,7 +2483,7 @@ function victorySequence(g, rank, rc) {
         V.ash += s * 16;
         while (V.ash >= 1) { V.ash -= 1; add({ k: 6, x: rnd() * w, y: -10, vx: (rnd() - .5) * 30, vy: 40 + rnd() * 70, l: 0, m: 4 + rnd() * 3, col: rnd() < .5 ? '#ff4a1c' : '#b8300f', s: 1.5 + rnd() * 2.5, g: 8, dr: .8 }) }
       }
-      if ((rank === 'S' || rank === 'A') && now - V.revAt > 2200 && now - V.revAt < 9000) {
+      if ((rank === 'S' || rank === 'A') && now - V.revAt > 2400 && now - V.revAt < 9000) {
         V.rkT -= s;
         if (V.rkT <= 0) { rocket(); V.rkT = .75 + rnd() * .7 }
       }
@@ -2450,9 +2506,12 @@ function victorySequence(g, rank, rc) {
       }
       c.fill();
     }
-    if (V.sus && !V.revealed) {
+    if (!V.landed) {
       const R = mn * (.16 + V.charge * .26) * (1 + Math.sin(now * .02) * .05);
-      c.globalAlpha = .25 + V.charge * .55; c.drawImage(getGlowSprite(V.col), V.cx - R, V.cy - R, R * 2, R * 2);
+      c.globalAlpha = .2 + V.charge * .5; c.drawImage(getGlowSprite(V.col), V.cx - R, V.cy - R, R * 2, R * 2);
+    } else if (!V.placed) {
+      const R = mn * .42 * (1 + Math.sin((now - V.revAt) * .006) * .04);
+      c.globalAlpha = (rank === 'D' ? .25 : .5) * Math.min(1, (now - V.revAt) / 300); c.drawImage(getGlowSprite(rc), V.cx - R, V.cy - R, R * 2, R * 2);
     }
 
     const defDrag = Math.pow(.02, s), defGrav = 520 * s;
@@ -2488,8 +2547,9 @@ function victorySequence(g, rank, rc) {
     if (V.flash > .01) { c.globalCompositeOperation = 'source-over'; c.globalAlpha = V.flash; c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); V.flash *= Math.exp(-s * 5.5) }
     c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
     V.shk *= Math.exp(-s * 5); V.zoom *= Math.exp(-s * 4.5);
-    const amp = V.shk + (V.sus && !V.revealed ? V.charge * 2.4 : 0);
-    wrap.style.transform = amp > .05 || V.zoom > .001 ? 'translate(' + ((rnd() - .5) * amp).toFixed(1) + 'px,' + ((rnd() - .5) * amp).toFixed(1) + 'px) scale(' + (1 + V.zoom).toFixed(4) + ')' : '';
+    const amp = V.shk + (!V.landed ? V.charge * 2.4 : 0);
+    const tf = amp > .05 || V.zoom > .001 ? 'translate(' + ((rnd() - .5) * amp).toFixed(1) + 'px,' + ((rnd() - .5) * amp).toFixed(1) + 'px) scale(' + (1 + V.zoom).toFixed(4) + ')' : '';
+    wrap.style.transform = tf; stage.style.transform = tf;
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
@@ -2528,7 +2588,7 @@ function results() {
   <div class="row" style="border:0;animation-delay:1.15s"><span>early</span><span>late</span></div>
   <div class="btns">${isMp ? '' : '<button id="rt">retry</button>'}<button id="bk">crate</button></div></div></div>`;
   if (isMp) renderMpResultsBanner();
-  $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; const t0 = performance.now() + 280; const tick = now => { const q = Math.max(0, Math.min(1, (now - t0) / 950)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
+  $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; let t0 = 0; const tick = now => { if (!b.isConnected) return; if (!t0) { if (!document.querySelector('#results .rwrap.revealed')) { requestAnimationFrame(tick); return } t0 = now + 280 } const q = Math.max(0, Math.min(1, (now - t0) / 950)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
   if ($('#rt')) $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi) });
   $('#bk').onclick = () => { stopVictoryAudio(); wipe(() => { $('#results').classList.remove('on'); home() }) };
   victorySequence(g, rank, rc);
@@ -2571,7 +2631,6 @@ function togglePause(fromButton = false) {
           resetVideoClock(g);
           g.frameNow = performance.now();
           g.state = 'play'; g.resuming = false;
-          trackVideoClock(g);
         };
         if (!g.vok) { resume(); return }
         vid.play().then(resume).catch(error => {
@@ -3050,9 +3109,10 @@ function drawNotePreview(now) {
   }
   c.globalAlpha = 1;
 }
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
+$('#mpLayout').onclick = () => { cfg.mpFocus = !cfg.mpFocus; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; save() };
 $('#otherVar').onclick = () => { cfg.otherVar = OTHER_VAR_MODES[(OTHER_VAR_MODES.indexOf(cfg.otherVar) + 1) % OTHER_VAR_MODES.length]; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); save() };
 $('#hitSfx').onclick = () => { cfg.hitSfx = !cfg.hitSfx; $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; save() };
 $('#perfectSplash').onclick = () => { cfg.perfectSplash = !cfg.perfectSplash; syncNoteCustomUI(); save() };
