@@ -1,5 +1,5 @@
 (() => {
-const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), B = document.body;
+const $ = s => document.querySelector(s), S = RITM.songs, vid = $('#vid'), titleAudio = $('#titleAudio'), B = document.body;
 const C = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'], C_OTHER = ['#9e6b7b', '#a69668', '#5e968c', '#6c7ea8'], PW = 52, OKW = 115, MISSW = 165, APP = 1250;
 const NOTE_STYLES = [
   { id: 'geo', name: 'Geometry', desc: 'Circle, triangle, diamond, square' },
@@ -12,11 +12,11 @@ const NOTE_STYLES = [
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
 const BASE_AUDIO_OFFSET = 150;
 const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: 1, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 if (typeof cfg.perfectSplash !== 'boolean') cfg.perfectSplash = true;
-if (typeof cfg.splashIntensity !== 'number' || !Number.isFinite(cfg.splashIntensity)) cfg.splashIntensity = 1;
+if (typeof cfg.splashIntensity !== 'number' || !Number.isFinite(cfg.splashIntensity)) cfg.splashIntensity = .6;
 cfg.splashIntensity = Math.max(.25, Math.min(1.75, cfg.splashIntensity));
 if (typeof cfg.hitSfx !== 'boolean') cfg.hitSfx = false;
 if (typeof cfg.missSfx !== 'boolean') cfg.missSfx = true;
@@ -149,7 +149,7 @@ function startVideo(g, tries = 0) {
     console.error('Could not start song video:', error);
   });
 }
-let mode = 'home', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, calibrationRun = null, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0, fadeTimer = null;
+let mode = 'title', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, titleAudioSource = null, calibrationRun = null, calibrationReturn = 'settings', calibrationShort = false, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0, fadeTimer = null;
 const videoUrls = new Map();
 const HOLD_RECORD_MIN = .18;
 let W = innerWidth, H = innerHeight, L = {}, fake = location.protocol === 'file:', bins = new Uint8Array(64), pt, mediaUnlocked = false;
@@ -680,18 +680,42 @@ function stopVictoryAudio() {
 }
 
 /* ---------- audio / spectrum (real analyser on a server, synthetic on file://) ---------- */
+function startTitleAudio() {
+  if (mode !== 'title' || !titleAudio.paused) return;
+  titleAudio.volume = Math.max(0, Math.min(1, cfg.vol * .55));
+  const playback = titleAudio.play();
+  if (playback) playback.then(() => {
+    $('#titleSoundStatus').textContent = 'drum track live · ui reactive';
+  }).catch(error => {
+    if (error && error.name === 'NotAllowedError') {
+      $('#titleSoundStatus').textContent = 'press play to enable sound';
+      return;
+    }
+    $('#titleSoundStatus').textContent = 'drum track unavailable';
+    console.error('Could not start title music:', error);
+  });
+}
+function stopTitleAudio() {
+  titleAudio.pause();
+  try { titleAudio.currentTime = 0 } catch (error) { console.error('Could not reset title music:', error) }
+  titleAudio.volume = Math.max(0, Math.min(1, cfg.vol * .55));
+}
 function initAudio() {
   mediaUnlocked = true;
   if (!an && !fake) try {
     ctxA = new AudioContext({ latencyHint: 'interactive' }); const s = ctxA.createMediaElementSource(vid);
-    an = ctxA.createAnalyser(); an.fftSize = 128; an.smoothingTimeConstant = .78; s.connect(an); an.connect(ctxA.destination);
+    an = ctxA.createAnalyser(); an.fftSize = 128; an.smoothingTimeConstant = .78; s.connect(an);
+    try { titleAudioSource = ctxA.createMediaElementSource(titleAudio); titleAudioSource.connect(an) }
+    catch (error) { console.error('Could not analyze title music:', error) }
+    an.connect(ctxA.destination);
   } catch (e) {
     fake = true;
     if (ctxA) { ctxA.close().catch(() => {}); ctxA = null }
   }
   if (!sfxCtx && window.AudioContext) try { sfxCtx = new AudioContext({ latencyHint: 'interactive' }) } catch (e) { console.error('Could not initialize UI sounds:', e) }
   if (sfxCtx && sfxCtx.state === 'suspended') sfxCtx.resume().catch(error => console.error('Could not resume UI sound audio:', error));
-  if (ctxA) ctxA.resume(); if (mode === 'home') preview();
+  if (ctxA) ctxA.resume();
+  if (mode === 'title') startTitleAudio(); else if (mode === 'home') preview();
 }
 addEventListener('pointerdown', initAudio, { once: true, capture: true }); addEventListener('keydown', initAudio, { once: true, capture: true });
 document.addEventListener('pointerover', e => {
@@ -708,11 +732,11 @@ document.addEventListener('click', e => {
   const item = e.target.closest('button, #list li[data-i]');
   if (!item) return;
   if (item.id === 'quit' || item.id === 'closeSet' || item.id === 'cancelRecord' || item.id === 'closeRecorder' || item.id === 'bk' || item.id === 'closeMp' || item.id === 'leaveMp' || item.id === 'cancelMpReady' || item.id === 'cancelImport' || item.id === 'closeNoteCustom' || item.id === 'closeBgCustom') uiSound('back');
-  else if (item.id === 'play' || item.id === 'shuffleSong' || item.id === 'shufflePick' || item.id === 'startRecord' || item.id === 'playRecorded' || item.id === 'resume' || item.id === 'rt' || item.id === 'createSong' || item.id === 'hostMp' || item.id === 'joinMp' || item.id === 'mpReadyBtn' || item.id === 'mpStartNow' || item.id === 'runImport' || item.id === 'openNoteCustom') uiSound('confirm');
+  else if (item.id === 'play' || item.id === 'enterGame' || item.id === 'shuffleSong' || item.id === 'shufflePick' || item.id === 'startRecord' || item.id === 'playRecorded' || item.id === 'resume' || item.id === 'rt' || item.id === 'createSong' || item.id === 'hostMp' || item.id === 'joinMp' || item.id === 'mpReadyBtn' || item.id === 'mpStartNow' || item.id === 'runImport' || item.id === 'openNoteCustom') uiSound('confirm');
   else uiSound(item.matches('#list li[data-i]') && +item.dataset.i !== si ? 'select' : 'click');
 }, true);
 function spec(t) {
-  if (an && !vid.paused) return an.getByteFrequencyData(bins);
+  if (an && (!vid.paused || (mode === 'title' && !titleAudio.paused))) return an.getByteFrequencyData(bins);
   const b = Math.pow(1 - (((t / 1000) * ((sel && sel.bpm) || 100) / 60) % 1), 3);
   for (let i = 0; i < 64; i++) bins[i] = Math.max(0, 30 + (b * 140 + Math.sin(i * .7 + t / 300) * 36 + Math.sin(i * 1.9 - t / 170) * 20) * (1 - i / 90));
 }
@@ -720,6 +744,25 @@ function spec(t) {
 /* ---------- screens ---------- */
 const show = (...ids) => document.querySelectorAll('.screen').forEach(e => e.classList.toggle('on', ids.includes(e.id)));
 function wipe(fn) { const w = $('#wipe'); w.className = 'in'; setTimeout(() => { fn(); w.className = 'out' }, 520); setTimeout(() => w.className = '', 1100) }
+function enterMainMenu() {
+  if (mode !== 'title') return;
+  mode = 'transition';
+  $('#title').classList.add('launching');
+  const startVolume = titleAudio.volume, startedAt = performance.now();
+  const fade = now => {
+    const p = Math.min(1, (now - startedAt) / 500);
+    titleAudio.volume = startVolume * (1 - p);
+    if (p < 1) requestAnimationFrame(fade);
+  };
+  requestAnimationFrame(fade);
+  wipe(() => {
+    stopTitleAudio();
+    mode = 'home'; B.className = 'home'; $('#title').classList.remove('launching');
+    show('home'); syncMpBadge(); preview();
+  });
+}
+$('#enterGame').onclick = enterMainMenu;
+$('#startCalibration').onclick = () => startCalibration(true);
 
 /* ---------- home ---------- */
 function renderList() {
@@ -1868,6 +1911,74 @@ function drawGameVisualizer(c, w, h, s) {
   c.globalCompositeOperation = 'source-over';
 }
 
+const titleCanvas = $('#titleCv'), titleCtx = titleCanvas.getContext('2d');
+const titleColors = ['#ff4a1c', '#ffc83d', '#4fe3b0', '#6aa8ff'];
+const titleParticles = Array.from({ length: 104 }, (_, i) => ({
+  angle: Math.random() * Math.PI * 2,
+  radius: .72 + Math.random() * 2.45,
+  speed: .000018 + Math.random() * .000045,
+  size: .7 + Math.random() * 2,
+  bin: i % 64
+}));
+let titleEnergy = 0, titleHit = 0, titleLastBass = 0, titleLastHitAt = 0, titleRotation = 0;
+function drawTitle(now) {
+  const [w, h, r] = fit(titleCanvas), c = titleCtx;
+  c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
+  spec(now);
+  let bass = 0, body = 0;
+  for (let i = 0; i < 8; i++) bass += bins[i];
+  for (let i = 8; i < 28; i++) body += bins[i];
+  bass /= 8 * 255; body /= 20 * 255;
+  const target = Math.min(1, bass * 2.8 + body * .55), sec = Math.min(.05, dt / 1000);
+  titleEnergy += (target - titleEnergy) * (target > titleEnergy ? .42 : .12);
+  if (bass > .12 && bass - titleLastBass > .035 && now - titleLastHitAt > 150) {
+    titleHit = Math.min(1, .34 + bass);
+    titleLastHitAt = now;
+  }
+  titleLastBass += (bass - titleLastBass) * .32;
+  titleHit *= Math.exp(-sec * 3.2);
+  titleRotation += sec * (.06 + titleEnergy * .11);
+  const titleRoot = $('#title');
+  titleRoot.style.setProperty('--audio-pulse', titleEnergy.toFixed(3));
+  titleRoot.style.setProperty('--logo-scale', (1 + titleEnergy * .028).toFixed(3));
+  titleRoot.style.setProperty('--logo-glow', `${16 + titleEnergy * 48}px`);
+  titleRoot.style.setProperty('--logo-glow-alpha', (.1 + titleEnergy * .3).toFixed(3));
+  titleRoot.style.setProperty('--play-scale', (1 + titleEnergy * .05).toFixed(3));
+  titleRoot.style.setProperty('--play-glow', `${20 + titleEnergy * 46}px`);
+  titleRoot.style.setProperty('--play-glow-alpha', (.15 + titleEnergy * .34).toFixed(3));
+  titleRoot.style.setProperty('--footer-opacity', (.62 + titleEnergy * .38).toFixed(3));
+
+  const cx = w * .5, cy = h * .46, unit = Math.min(w, h), base = unit * (.175 + titleEnergy * .012);
+  c.globalCompositeOperation = 'lighter';
+  for (let ring = 0; ring < 4; ring++) {
+    const rr = base + ring * unit * .025 + titleHit * unit * (.012 + ring * .003);
+    c.beginPath(); c.arc(cx, cy, rr, 0, Math.PI * 2);
+    c.strokeStyle = ring % 2 ? '#4fe3b0' : '#ff4a1c';
+    c.lineWidth = ring === 0 ? 1.4 : .8;
+    c.globalAlpha = .12 + titleEnergy * .18 + titleHit * .17 - ring * .018;
+    c.stroke();
+  }
+  for (let i = 0; i < 64; i++) {
+    const value = bins[i] / 255, angle = i / 64 * Math.PI * 2 + titleRotation;
+    const start = base + unit * .012, length = unit * (.008 + value * .075 + titleHit * .012);
+    c.beginPath();
+    c.moveTo(cx + Math.cos(angle) * start, cy + Math.sin(angle) * start);
+    c.lineTo(cx + Math.cos(angle) * (start + length), cy + Math.sin(angle) * (start + length));
+    c.strokeStyle = titleColors[(i >> 4) % titleColors.length];
+    c.lineWidth = 1 + value * 2.2; c.globalAlpha = .12 + value * .78;
+    c.stroke();
+  }
+  for (const p of titleParticles) {
+    const angle = p.angle + now * p.speed, value = bins[p.bin] / 255;
+    const distance = base * (1.45 + p.radius) + titleHit * unit * .08 * p.radius;
+    const x = cx + Math.cos(angle) * distance, y = cy + Math.sin(angle) * distance;
+    c.fillStyle = titleColors[(p.bin >> 4) % titleColors.length];
+    c.globalAlpha = .12 + value * .54 + titleHit * .18;
+    c.fillRect(x, y, p.size + value * 2, p.size + value * 2);
+  }
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+}
+
 let discGrad = null, discGradR = 0;
 function drawDisc(now) {
   const [w, h, r] = fit($disc), c = discCtx; c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h); spec(now);
@@ -2725,8 +2836,8 @@ function isFullscreen() {
 function syncFullscreenUI() {
   updateViewportMetrics();
   const on = isFullscreen();
-  const btn = $('#fsBtn'), setBtn = $('#fsSetBtn');
-  if (btn) { btn.textContent = on ? 'exit fullscreen' : 'fullscreen'; btn.classList.toggle('on', on); }
+  const btns = [$('#fsBtn'), $('#fsTitleBtn')], setBtn = $('#fsSetBtn');
+  for (const btn of btns) if (btn) { btn.textContent = on ? 'exit fullscreen' : 'fullscreen'; btn.classList.toggle('on', on); }
   if (setBtn) setBtn.textContent = on ? 'exit fullscreen' : 'enter fullscreen';
 }
 async function toggleFullscreen() {
@@ -2746,6 +2857,7 @@ async function toggleFullscreen() {
   }
 }
 $('#fsBtn').onclick = toggleFullscreen;
+$('#fsTitleBtn').onclick = toggleFullscreen;
 $('#fsSetBtn').onclick = toggleFullscreen;
 document.addEventListener('fullscreenchange', syncFullscreenUI);
 document.addEventListener('webkitfullscreenchange', syncFullscreenUI);
@@ -3128,15 +3240,19 @@ $('#closeNoteCustom').onclick = closeNoteCustom;
 $('#noteScale').oninput = e => { cfg.noteScale = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#noteGlow').oninput = e => { cfg.noteGlow = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#holdStyleBtn').onclick = () => { cfg.holdStyle = HOLD_STYLES[(HOLD_STYLES.indexOf(cfg.holdStyle) + 1) % HOLD_STYLES.length]; syncNoteCustomUI(); save() };
-$('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = 1; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
+$('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = .6; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };
 $('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×` };
 function audioOutputDelay(ctx) { return ctx ? Math.min(300, ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000) : 0 }
 function returnFromCalibration() {
   if (calibrationRun) stopCalibrationAudio(calibrationRun);
-  calibrationRun = null; G = null; mode = 'home'; B.className = 'home';
+  calibrationRun = null; G = null;
   $('#off').value = cfg.off; $('#offv').textContent = cfg.off;
-  show('home', 'settings'); preview();
+  if (calibrationReturn === 'title') {
+    mode = 'title'; B.className = 'title'; show('title'); startTitleAudio();
+  } else {
+    mode = 'home'; B.className = 'home'; show('home', 'settings'); preview();
+  }
 }
 function calibrationClick(at, accent) {
   const oscillator = sfxCtx.createOscillator(), gain = sfxCtx.createGain();
@@ -3153,7 +3269,7 @@ function finishCalibration(run) {
   run.finished = true; calibrationRun = null;
   const errors = run.errors.slice().sort((a, b) => a - b);
   $('#calibrationTap').hidden = true; $('#calibrationStart').hidden = false; $('#calibrationStart').textContent = 'calibrate again';
-  if (errors.length < 5) {
+  if (errors.length < Math.max(3, Math.ceil(run.measure * .6))) {
     $('#calibrationMessage').textContent = `Only ${errors.length} clean taps. Try again and tap once on each beat.`;
     return;
   }
@@ -3163,19 +3279,32 @@ function finishCalibration(run) {
   $('#calibrationTitle').textContent = 'offset saved';
   $('#calibrationMessage').textContent = `Audio offset set to ${cfg.off > 0 ? '+' : ''}${cfg.off} ms from ${errors.length} taps.`;
 }
-async function startCalibration() {
-  if (!sfxCtx && window.AudioContext) try { sfxCtx = new AudioContext({ latencyHint: 'interactive' }) } catch (e) {}
-  if (!sfxCtx) { $('#calibrationMessage').textContent = 'This browser does not support audio calibration.'; return }
+async function startCalibration(short = false) {
+  const fromTitle = mode === 'title' || calibrationReturn === 'title';
+  calibrationReturn = fromTitle ? 'title' : 'settings';
+  calibrationShort = fromTitle || short;
+  if (fromTitle) titleAudio.pause();
+  if (!sfxCtx && window.AudioContext) try { sfxCtx = new AudioContext({ latencyHint: 'interactive' }) } catch (error) { console.error('Could not initialize calibration audio:', error) }
+  if (!sfxCtx) {
+    $('#calibrationMessage').textContent = 'This browser does not support audio calibration.';
+    if (fromTitle) { $('#titleSoundStatus').textContent = 'audio calibration unavailable'; startTitleAudio() }
+    return;
+  }
   try { await sfxCtx.resume() } catch (error) { console.error('Could not start calibration audio:', error) }
-  if (sfxCtx.state !== 'running') { $('#calibrationMessage').textContent = 'Audio is paused by the browser. Tap start calibration again to enable it.'; return }
-  const bpm = 100, interval = 60000 / bpm, countIn = 4, measure = 8, lead = 800;
+  if (sfxCtx.state !== 'running') {
+    $('#calibrationMessage').textContent = 'Audio is paused by the browser. Tap start calibration again to enable it.';
+    if (fromTitle) { $('#titleSoundStatus').textContent = 'audio calibration could not start'; startTitleAudio() }
+    return;
+  }
+  const bpm = 100, interval = 60000 / bpm, countIn = calibrationShort ? 2 : 4, measure = calibrationShort ? 4 : 8, lead = 800;
   const ctxStart = sfxCtx.currentTime + lead / 1000, perfStart = performance.now() + lead;
   const audibleDelay = audioOutputDelay(sfxCtx), run = calibrationRun = { bpm, interval, countIn, measure, perfStart, audibleDelay, errors: Array(measure).fill(null), nodes: [], finished: false };
   G = { s: { bpm }, notes: [], holds: [null, null, null, null], end: Infinity, t: 0, frameNow: 0, ni: 0, state: 'play', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 1, red: 0, vok: false, lastSc: '0', lastScAt: 0, lastAc: '100.0%', lastProg: -1, selfLabel: '', otherLabel: '' };
   updateViewportMetrics();
   mode = 'calibration'; B.className = 'game'; vid.pause();
+  $('#calibrationBack').textContent = calibrationReturn === 'title' ? 'back to title' : 'back to settings';
   $('#calibrationTitle').textContent = 'audio calibration'; $('#calibrationStart').hidden = true; $('#calibrationTap').hidden = true;
-  $('#calibrationMessage').textContent = 'Listen to four count-in beats, then tap once on each of the next eight.';
+  $('#calibrationMessage').textContent = `Listen to ${countIn} count-in beats, then tap once on each of the next ${measure}.`;
   show('game', 'calibration');
   const timer = (fn, at) => setTimeout(() => { if (calibrationRun === run) fn() }, Math.max(0, at - performance.now()));
   for (let i = 0; i < countIn + measure; i++) {
@@ -3183,7 +3312,7 @@ async function startCalibration() {
     run.nodes.push(calibrationClick(ctxAt, i === 0 || i === countIn));
     timer(() => {
       const pulse = $('#calibrationPulse'); pulse.classList.remove('beat'); void pulse.offsetWidth; pulse.classList.add('beat');
-      if (i === countIn - 1) { $('#calibrationTap').hidden = false; $('#calibrationMessage').textContent = 'Get ready. Tap once on each of the next eight beats.' }
+      if (i === countIn - 1) { $('#calibrationTap').hidden = false; $('#calibrationMessage').textContent = `Get ready. Tap once on each of the next ${measure} beats.` }
       if (i >= countIn) $('#calibrationMessage').textContent = `Tap with the beat · ${run.errors.filter(x => x !== null).length}/${measure}`;
     }, pulseAt);
   }
@@ -3201,8 +3330,8 @@ function calibrationTap() {
   $('#calibrationMessage').textContent = `Tap with the beat · ${done}/${run.measure}`;
   if (done === run.measure) finishCalibration(run);
 }
-$('#calibrateOffset').onclick = startCalibration;
-$('#calibrationStart').onclick = startCalibration;
+$('#calibrateOffset').onclick = () => startCalibration(false);
+$('#calibrationStart').onclick = () => startCalibration(calibrationShort);
 $('#calibrationTap').addEventListener('pointerdown', e => { e.preventDefault(); calibrationTap() });
 $('#calibrationBack').onclick = returnFromCalibration;
 $('#mobilePause').addEventListener('pointerdown', e => e.stopPropagation());
@@ -3255,7 +3384,9 @@ addEventListener('keydown', e => {
   if ($settings.classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeSet() } return }
   if ($mpModal.classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeMpModal() } return }
   if ($mpReady.classList.contains('on')) { if (k === 'escape') { uiSound('back'); $('#cancelMpReady').click() } return }
-  if (mode === 'home') {
+  if (mode === 'title' && (k === 'enter' || e.code === 'Space') && !e.target.closest('button')) {
+    e.preventDefault(); enterMainMenu();
+  } else if (mode === 'home') {
     if (k === 'enter' && document.activeElement.matches('#list li[data-i]')) { e.preventDefault(); document.activeElement.click() }
     else if (k === 'enter' && document.activeElement === document.body) { e.preventDefault(); $('#list li[data-i]')?.focus() }
     else if (k === 'v' && !e.target.matches('input, textarea')) { cycleVar() }
@@ -3301,6 +3432,6 @@ document.addEventListener('visibilitychange', () => {
     if (G && G.state === 'play') G.frameNow = last;
   }
 });
-function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
-syncFullscreenUI(); initMidi(); applyCfg(); renderList(); requestAnimationFrame(loop);
+function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'title') drawTitle(now); else if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
+syncFullscreenUI(); initMidi(); applyCfg(); renderList(); startTitleAudio(); requestAnimationFrame(loop);
 })();

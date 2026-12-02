@@ -5,11 +5,35 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css"></head>
-<body class="home">
+<body class="title">
 <video id="vid" playsinline webkit-playsinline muted preload="auto"></video>
+<audio id="titleAudio" src="vids/Drum Solos.mp3" preload="auto" loop></audio>
 <div id="bgImg"></div>
 
-<section id="home" class="screen on">
+<section id="title" class="screen on" aria-label="Ritm title screen">
+  <canvas id="titleCv" aria-hidden="true"></canvas>
+  <div class="titleFrame" aria-hidden="true"></div>
+  <header class="titleHeader">
+    <span>RITM <i>///</i> FREQUENCY 001</span>
+    <div class="titleHeaderActions">
+      <span id="titleSoundStatus" role="status">tap anywhere to enable audio</span>
+      <button id="fsTitleBtn" title="Toggle fullscreen (F)">fullscreen</button>
+    </div>
+  </header>
+  <main class="titleCore">
+    <p class="titleEyebrow"><span></span> feel the rhythm</p>
+    <div class="titleLogoWrap"><h1 class="titleLogo">RITM<i>.</i></h1></div>
+    <p class="titleSub">find your flow</p>
+    <div class="titleActions">
+      <button id="enterGame" class="titlePlay"><span>enter the crate</span><b>↗</b></button>
+      <button id="startCalibration" class="titleCalibration">quick audio calibration <span>· 4 taps</span></button>
+    </div>
+    <p class="titleFoot">headphones recommended <span>·</span> press enter to continue</p>
+  </main>
+  <div class="titleFooter"><span>PLAY LOUD</span><span>MOVE CLEAN</span><span>STAY IN RHYTHM</span></div>
+</section>
+
+<section id="home" class="screen">
   <div class="left">
     <div class="topRow">
       <h1>RITM<i>.</i></h1>
