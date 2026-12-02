@@ -184,12 +184,19 @@ function trackVideoClock(g) {
 function gameplayMediaClockMs(g, now) {
   const frame = g.videoFrameClock;
   if (frame) return Math.max(0, frame.mediaMs + Math.max(0, now - frame.perfMs) * frame.rate);
-  const target = mediaClockMs();
-  if (g.mediaClockSmooth === undefined || Math.abs(target - g.mediaClockSmooth) > 150) {
-    g.mediaClockSmooth = target;
+  // Audio-only fallback: currentTime updates in coarse steps on some devices, so free-run on
+  // performance.now() and only slew toward currentTime when it actually changes.
+  const target = mediaClockMs(), rate = vid.playbackRate || 1;
+  if (g.mediaClockSmooth === undefined || g.mediaClockAt === undefined) {
+    g.mediaClockSmooth = target; g.mediaClockRaw = target;
   } else {
-    const elapsed = Math.max(0, now - (g.mediaClockAt === undefined ? now : g.mediaClockAt));
-    g.mediaClockSmooth += (target - g.mediaClockSmooth) * (1 - Math.exp(-elapsed / 8));
+    if (vid.readyState >= 3) g.mediaClockSmooth += Math.max(0, now - g.mediaClockAt) * rate;
+    if (target !== g.mediaClockRaw) {
+      g.mediaClockRaw = target;
+      const err = target - g.mediaClockSmooth;
+      if (Math.abs(err) > 150) g.mediaClockSmooth = target;
+      else g.mediaClockSmooth += err * .12;
+    }
   }
   g.mediaClockAt = now;
   return g.mediaClockSmooth;
@@ -2269,6 +2276,34 @@ function celebrateResults(rc, rank) {
   }
 }
 // ---------- victory sequence: stats -> suspense -> rank reveal + sfx ----------
+// wheel-spin tick: p = 0..1 progress through the spin, last = final lock-in clunk
+function spinTick(p, last) {
+  if (!sfxCtx) return;
+  if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(() => {});
+  const now = sfxCtx.currentTime;
+  const voice = (type, f0, f1, level, dur) => {
+    const o = sfxCtx.createOscillator(), gn = sfxCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, now);
+    o.frequency.exponentialRampToValueAtTime(f1, now + dur * .8);
+    gn.gain.setValueAtTime(.0001, now);
+    gn.gain.exponentialRampToValueAtTime(level, now + .002);
+    gn.gain.exponentialRampToValueAtTime(.0001, now + dur);
+    o.connect(gn); gn.connect(sfxCtx.destination);
+    o.onended = () => { o.disconnect(); gn.disconnect() };
+    o.start(now); o.stop(now + dur + .01);
+  };
+  if (last) {
+    voice('triangle', 330, 150, .26, .18);
+    voice('square', 900, 400, .08, .05);
+    voice('sine', 1568, 1568, .12, .38);
+    return;
+  }
+  const f = 700 + p * 900;
+  voice('square', f, f * .45, .07 + p * .05, .032);
+  voice('sine', f * .5, f * .3, .05, .03);
+}
+
 function victorySequence(g, rank, rc) {
   const root = $('#results'), wrap = root.querySelector('.rwrap'), rk = root.querySelector('.rk');
   if (!wrap || !rk) { soundCue('finish', rank); return }
@@ -2315,7 +2350,7 @@ function victorySequence(g, rank, rc) {
 
   const setLetter = i => {
     const L = order[((target - (N - 1 - i)) % 5 + 5) % 5], col = RC[L];
-    V.col = col; rk.textContent = L; rk.style.color = col; rk.style.textShadow = '0 0 70px ' + col + '88';
+    spinTick(i / (N - 1), i === N - 1); V.col = col; rk.textContent = L; rk.style.color = col; rk.style.textShadow = '0 0 70px ' + col + '88';
   };
   const startSus = () => {
     V.sus = true; V.darkT = .85;
