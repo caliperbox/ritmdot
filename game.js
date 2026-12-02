@@ -159,12 +159,20 @@ const videoSource = s => videoUrls.get(s.id) || `vids/${s.video}`;
 function mediaClockMs() {
   return Math.max(0, vid.currentTime * 1000 - audioOutputDelay(ctxA || sfxCtx));
 }
+function resetVideoClock(g) {
+  g.videoClockGeneration++;
+  g.videoFramePending = false;
+  g.videoFrameClock = null;
+  g.mediaClockSmooth = undefined;
+  g.mediaClockAt = undefined;
+}
 function trackVideoClock(g) {
   if (!vid.requestVideoFrameCallback || vid.paused || g.videoFramePending) return;
+  const generation = g.videoClockGeneration;
   g.videoFramePending = true;
   vid.requestVideoFrameCallback((now, metadata) => {
+    if (G !== g || generation !== g.videoClockGeneration) return;
     g.videoFramePending = false;
-    if (G !== g) return;
     g.videoFrameClock = {
       mediaMs: Math.max(0, metadata.mediaTime * 1000 - audioOutputDelay(ctxA || sfxCtx)),
       perfMs: metadata.expectedDisplayTime || now,
@@ -181,7 +189,7 @@ function gameplayMediaClockMs(g, now) {
     g.mediaClockSmooth = target;
   } else {
     const elapsed = Math.max(0, now - (g.mediaClockAt === undefined ? now : g.mediaClockAt));
-    g.mediaClockSmooth += (target - g.mediaClockSmooth) * (1 - Math.exp(-elapsed / 35));
+    g.mediaClockSmooth += (target - g.mediaClockSmooth) * (1 - Math.exp(-elapsed / 8));
   }
   g.mediaClockAt = now;
   return g.mediaClockSmooth;
@@ -587,6 +595,8 @@ $('#cancelMpReady').onclick = () => {
 };
 
 /* ---------- UI sounds (never played during gameplay or recording) ---------- */
+const victoryAudio = new Audio('vids/SVictory.mp3');
+victoryAudio.preload = 'auto';
 function uiSound(type) {
   if (mode === 'calibration') return;
   if (mode === 'wait' || mode === 'record' || (mode === 'game' && G && (G.state === 'count' || G.state === 'play'))) return;
@@ -622,6 +632,13 @@ function soundCue(type, rank = 'A') {
   if (type === 'hit' && !cfg.hitSfx) return;
   if (type === 'miss' && !cfg.missSfx) return;
   if (type === 'milestone' && !cfg.comboFx) return;
+  if (type === 'finish' && (rank === 'S' || rank === 'A')) {
+    victoryAudio.pause();
+    victoryAudio.currentTime = 0;
+    const playback = victoryAudio.play();
+    if (playback) playback.catch(error => console.error('Could not play S/A rank victory audio:', error));
+    return;
+  }
   if (!sfxCtx) return;
   if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(error => console.error('Could not resume sound effects:', error));
   const now = sfxCtx.currentTime;
@@ -671,6 +688,10 @@ function soundCue(type, rank = 'A') {
     oscillator.start(at); oscillator.stop(at + duration + .02);
     at += duration * .62;
   }
+}
+function stopVictoryAudio() {
+  victoryAudio.pause();
+  victoryAudio.currentTime = 0;
 }
 
 /* ---------- audio / spectrum (real analyser on a server, synthetic on file://) ---------- */
@@ -738,7 +759,8 @@ function pick(i) {
   clearTimeout(pt); pt = setTimeout(preview, 260);
 }
 function preview() {
-  if (mode !== 'home' || !sel) return;
+  if (mode !== 'home') return;
+  if (!sel) { hideHomeBg(); return }
   const previewSong = sel;
   setVideo(sel, detail => {
     if (mode !== 'home' || sel !== previewSong) return;
@@ -746,7 +768,7 @@ function preview() {
     const hint = location.protocol === 'file:' ? 'Run the app on a local server; file:// may block video.' : 'Check the vids/ file name (exact case), and re-encode to H.264/AAC mp4 if other devices cannot play it.';
     $('#info').insertAdjacentHTML('beforeend', `<p class="recordError">Video could not load (${detail}). ${hint}</p>`);
   });
-  if (isAudioOnly(sel)) showHomeBg(false);
+  if (isAudioOnly(sel)) syncHomeBg();
   else hideHomeBg();
   vid.loop = true; vid.muted = !mediaUnlocked; vid.volume = cfg.vol * .55;
   vid.onerror = null;
@@ -814,10 +836,11 @@ function cleanupGame(g) {
   touchPointers.clear(); keyboardLanesDown.clear(); midiLanesDown.clear();
   P.length = 0; noteViz.fill(0);
   if (!g) return;
+  clearTimeout(g.resumeTimer);
   if (g.cleanupStart) g.cleanupStart();
   if (g.timers) { g.timers.forEach(clearTimeout); g.timers.length = 0 }
 }
-function home() { cleanupGame(G); G = null; vid.classList.remove('audioOnly'); bgEl.style.transform = ''; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); syncHomeBg(); preview() }
+function home() { stopVictoryAudio(); cleanupGame(G); G = null; vid.classList.remove('audioOnly'); bgEl.style.transform = ''; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); preview() }
 
 /* ---------- chart recorder ---------- */
 // ---------- chart import: .fnfc, FNF .json (classic / Psych / v-slice), osu!mania .osu / .osz ----------
@@ -1258,6 +1281,7 @@ function syncSkipBtn() {
 
 /* ---------- game setup ---------- */
 function setup(s, vi = varIdx(s), mpSetup = null) {
+  stopVictoryAudio();
   cleanupGame(G);
   updateViewportMetrics();
   const vs = variants(s);
@@ -1293,6 +1317,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
   const allNotes = other ? notes.concat(other.notes) : notes;
   const g = G = {
     s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null,
+    videoClockGeneration: 0, videoFramePending: false,
     end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, frameNow: 0, ni: 0, state: 'count',
     score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [],
     pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true,
@@ -2243,6 +2268,198 @@ function celebrateResults(rc, rank) {
     }
   }
 }
+// ---------- victory sequence: stats -> suspense -> rank reveal + sfx ----------
+function victorySequence(g, rank, rc) {
+  const root = $('#results'), wrap = root.querySelector('.rwrap'), rk = root.querySelector('.rk');
+  if (!wrap || !rk) { soundCue('finish', rank); return }
+  const RC = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' };
+  const order = ['D', 'C', 'B', 'A', 'S'], target = order.indexOf(rank);
+  const POW = { S: 1.6, A: 1.25, B: .9, C: .6, D: .45 }[rank];
+  const RAYS = { S: .5, A: .4, B: .3, C: .15, D: 0 }[rank];
+  const PAL = rank === 'D' ? ['#ff4a1c', '#ff8a5c', '#b8300f'] : rank === 'C' ? ['#efe4d0', '#ffc83d', '#ffffff'] : [rc, '#ffc83d', '#4fe3b0', '#6aa8ff', '#ff6bd0', '#ffffff'];
+  const cv = document.createElement('canvas'); cv.id = 'vfx'; root.appendChild(cv);
+  const c = cv.getContext('2d'), parts = [], tl = [];
+  const rnd = Math.random, pick = a => a[(rnd() * a.length) | 0];
+  const T_SUS = 1750, N = 15, dly = i => 38 + i * i * .65;
+  let cum = 0; const cums = [];
+  for (let i = 0; i < N; i++) { cums.push(cum); cum += dly(i) }
+  const T_REV = T_SUS + cums[N - 1] + 240;
+  const t0 = performance.now();
+  const V = { sus: false, revealed: false, charge: 0, rays: 0, raysT: 0, flash: 0, shk: 0, zoom: 0, dark: 0, darkT: 0, acc: 0, ringT: 0, amb: 0, ash: 0, rkT: 0, revAt: 0, cx: innerWidth * .3, cy: innerHeight / 2, col: rc, susAt: t0 + T_SUS, endAt: t0 + T_REV };
+  let w = innerWidth, h = innerHeight, dpr = 1, last = t0, vigKey = '', vig = null, rayKey = '', rayG = null;
+  const at = (ms, fn) => { const id = setTimeout(() => { if (G === g) fn() }, ms); tl.push(id); g.timers.push(id) };
+  const add = p => { if (parts.length < 1100) parts.push(p) };
+  const center = () => { const r = rk.getBoundingClientRect(); if (r.width) { V.cx = r.left + r.width / 2; V.cy = r.top + r.height / 2 } };
+
+  const firework = (x, y) => {
+    const col = pick(PAL), ring = rnd() < .5, n = Math.round(60 * (isCoarse ? .7 : 1));
+    for (let i = 0; i < n; i++) {
+      const a = ring ? i / n * Math.PI * 2 : rnd() * Math.PI * 2, sp = ring ? 330 + (i % 2) * 70 : 70 + rnd() * 460;
+      add({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: (ring ? 1 : 1.2) + rnd() * .7, col: rnd() < .18 ? '#ffffff' : col, s: 1.5 + rnd() * 1.8, g: ring ? 240 : 190, dr: ring ? .16 : .3 });
+    }
+    add({ k: 3, x, y, l: 0, m: .4, col, R: 170 });
+    add({ k: 1, x, y, l: 0, m: .55, col, r: 6, R: 120, w: 3 });
+    for (let i = 0; i < 4; i++) add({ k: 7, x: x + (rnd() - .5) * 60, y: y + (rnd() - .5) * 60, vx: (rnd() - .5) * 60, vy: (rnd() - .5) * 60, l: 0, m: .7 + rnd() * .5, col: '#ffffff', R: 10 + rnd() * 10, rot: rnd() * 6, spin: (rnd() - .5) * 4, g: 40, dr: .5 });
+  };
+  const rocket = () => {
+    const x = w * (.12 + rnd() * .76), ty = h * (.12 + rnd() * .33), gv = 520, v = Math.sqrt(2 * gv * Math.max(80, h + 10 - ty));
+    add({ k: 23, x, y: h + 10, vx: (rnd() - .5) * 90, vy: -v, l: 0, m: v / gv, col: pick(PAL), g: gv });
+  };
+  const confetti = (x, y, a, sp, n, spread = .55) => {
+    for (let i = 0; i < n; i++) {
+      const aa = a + (rnd() - .5) * spread, v = sp * (.5 + rnd() * .65);
+      add({ k: 20, x, y, vx: Math.cos(aa) * v, vy: Math.sin(aa) * v, l: 0, m: 3 + rnd() * 2, col: pick(PAL), cw: 5 + rnd() * 7, ch: 3 + rnd() * 5, rot: rnd() * 6.28, vr: (rnd() - .5) * 10, fl: rnd() * 6, vf: 4 + rnd() * 8, sw: rnd() * 6, tv: 140 + rnd() * 140 });
+    }
+  };
+  const rain = n => { for (let i = 0; i < n; i++) confetti(rnd() * w, -20 - rnd() * 60, Math.PI / 2, 120, 1, 1.2) };
+
+  const setLetter = i => {
+    const L = order[((target - (N - 1 - i)) % 5 + 5) % 5], col = RC[L];
+    V.col = col; rk.textContent = L; rk.style.color = col; rk.style.textShadow = '0 0 70px ' + col + '88';
+  };
+  const startSus = () => {
+    V.sus = true; V.darkT = .85;
+    rk.classList.add('spin'); wrap.classList.add('charging'); setLetter(0);
+    for (let i = 1; i < N; i++) at(cums[i], () => setLetter(i));
+  };
+  const reveal = () => {
+    if (V.revealed) return;
+    V.revealed = true; V.sus = false; tl.forEach(clearTimeout); tl.length = 0;
+    rk.classList.remove('spin'); rk.textContent = rank; rk.style.color = rc; rk.style.textShadow = '0 0 80px ' + rc + '77';
+    wrap.classList.remove('charging'); wrap.classList.add('revealed'); rk.classList.add('land');
+    center();
+    const x = V.cx, y = V.cy, mn = Math.min(w, h), big = Math.max(w, h);
+    soundCue('finish', rank);
+    V.flash = rank === 'D' ? .3 : rank === 'C' ? .5 : .9; V.shk = 22 * POW; V.zoom = .045 * POW; V.rays = 1; V.raysT = RAYS; V.darkT = 0; V.charge = 0; V.revAt = performance.now(); V.rkT = .6;
+    add({ k: 1, x, y, l: 0, m: .9, col: rc, r: 20, R: big * .6 * (.7 + POW * .3), w: 16 });
+    add({ k: 1, x, y, l: 0, m: 1.15, col: '#ffffff', r: 10, R: big * .5, w: 4 });
+    if (rank !== 'D') add({ k: 1, x, y, l: 0, m: 1.5, col: '#ffc83d', r: 30, R: big * .42, w: 9 });
+    add({ k: 2, x, y, l: 0, m: .9, col: rc, R: mn * .75 * Math.min(1.3, POW), rot: rnd() * 6 });
+    add({ k: 2, x, y, l: 0, m: .6, col: '#ffffff', R: mn * .5, rot: rnd() * 6 });
+    add({ k: 3, x, y, l: 0, m: .8, col: rc, R: mn * .75 });
+    add({ k: 3, x, y, l: 0, m: .3, col: '#ffffff', R: mn * .3 });
+    const n = Math.round(120 * POW * (isCoarse ? .7 : 1));
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * Math.PI * 2, sp = (260 + rnd() * 1200) * Math.min(1.25, .7 + POW * .35);
+      add({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .6 + rnd(), col: rnd() < .25 ? '#ffffff' : pick(PAL), s: 1.2 + rnd() * 3, g: 420, dr: .26 });
+    }
+    if (rank === 'S' || rank === 'A') {
+      const nR = rank === 'S' ? 7 : 4, nC = rank === 'S' ? 90 : 56, nRain = rank === 'S' ? 150 : 90;
+      for (let i = 0; i < nR; i++) at(160 + i * (rank === 'S' ? 260 : 380) + rnd() * 120, rocket);
+      at(80, () => { confetti(-10, h + 10, -Math.PI / 2 + .5, 1500, nC); confetti(w + 10, h + 10, -Math.PI / 2 - .5, 1500, nC) });
+      at(520, () => { confetti(-10, h * .8, -Math.PI / 2 + .75, 1250, (nC / 2) | 0); confetti(w + 10, h * .8, -Math.PI / 2 - .75, 1250, (nC / 2) | 0) });
+      for (let i = 0; i < 6; i++) at(250 + i * 260, () => rain((nRain / 6) | 0));
+    } else if (rank === 'B') {
+      for (let i = 0; i < 2; i++) at(220 + i * 420, rocket);
+      at(100, () => { confetti(-10, h + 10, -Math.PI / 2 + .5, 1300, 26); confetti(w + 10, h + 10, -Math.PI / 2 - .5, 1300, 26) });
+      for (let i = 0; i < 3; i++) at(300 + i * 300, () => rain(14));
+    } else if (rank === 'C') {
+      at(120, () => confetti(x, y, -Math.PI / 2, 700, 28, 2.4));
+    }
+  };
+  root.onpointerdown = e => { if (!V.revealed && !e.target.closest('button')) reveal() };
+  at(T_SUS, startSus); at(T_REV, reveal);
+
+  const frame = now => {
+    if (G !== g || !cv.isConnected || !root.classList.contains('on')) { wrap.style.transform = ''; return }
+    const s = Math.min(.05, Math.max(0, (now - last) / 1000)); last = now;
+    dpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2); w = innerWidth; h = innerHeight;
+    const pw = Math.round(w * dpr), ph = Math.round(h * dpr), mn = Math.min(w, h);
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+    if (!V.revealed) center();
+    if (V.sus && !V.revealed) V.charge = Math.min(1, Math.max(0, (now - V.susAt) / (V.endAt - V.susAt)));
+    V.dark += (V.darkT - V.dark) * (1 - Math.exp(-s * (V.revealed ? 3 : 2.2)));
+    V.raysT = V.revealed ? RAYS : V.charge * .3;
+    V.rays += (V.raysT - V.rays) * (1 - Math.exp(-s * (V.revealed ? 1.1 : 5)));
+
+    if (V.sus && !V.revealed) {
+      V.acc += s * (45 + V.charge * 190);
+      while (V.acc >= 1) {
+        V.acc -= 1;
+        add({ k: 22, a: rnd() * Math.PI * 2, d0: Math.max(w, h) * (.42 + rnd() * .3), d1: mn * .05, l: 0, m: .45 + rnd() * .35, col: rnd() < .3 ? '#ffffff' : V.col, s: 1.2 + rnd() * 1.8 });
+      }
+      V.ringT -= s;
+      if (V.ringT <= 0) { V.ringT = .46 - V.charge * .3; add({ k: 21, l: 0, m: .6, col: V.col, r: mn * .55, R: 40, w: 4 + V.charge * 6 }) }
+    }
+    if (V.revealed) {
+      V.amb += s * { S: 24, A: 18, B: 11, C: 5, D: 0 }[rank];
+      while (V.amb >= 1) {
+        V.amb -= 1;
+        add({ k: 7, x: V.cx + (rnd() - .5) * mn * .9, y: V.cy + (rnd() - .5) * mn * .7, vx: (rnd() - .5) * 30, vy: -20 - rnd() * 50, l: 0, m: .8 + rnd() * .9, col: rnd() < .5 ? '#ffffff' : pick(PAL), R: 6 + rnd() * 12, rot: rnd() * 6, spin: (rnd() - .5) * 5, g: 0, dr: .6 });
+      }
+      if (rank === 'D') {
+        V.ash += s * 16;
+        while (V.ash >= 1) { V.ash -= 1; add({ k: 6, x: rnd() * w, y: -10, vx: (rnd() - .5) * 30, vy: 40 + rnd() * 70, l: 0, m: 4 + rnd() * 3, col: rnd() < .5 ? '#ff4a1c' : '#b8300f', s: 1.5 + rnd() * 2.5, g: 8, dr: .8 }) }
+      }
+      if ((rank === 'S' || rank === 'A') && now - V.revAt > 2200 && now - V.revAt < 9000) {
+        V.rkT -= s;
+        if (V.rkT <= 0) { rocket(); V.rkT = .75 + rnd() * .7 }
+      }
+    }
+
+    if (V.dark > .01) {
+      const key = w + 'x' + h;
+      if (vigKey !== key) { vigKey = key; vig = c.createRadialGradient(w / 2, h / 2, mn * .25, w / 2, h / 2, Math.hypot(w, h) * .6); vig.addColorStop(0, 'rgba(0,0,0,0)'); vig.addColorStop(1, 'rgba(0,0,0,.9)') }
+      c.globalAlpha = V.dark; c.fillStyle = vig; c.fillRect(0, 0, w, h);
+    }
+    c.globalCompositeOperation = 'lighter';
+    if (V.rays > .01) {
+      const R = Math.hypot(w, h), key = rc + '|' + (V.cx | 0) + '|' + (V.cy | 0) + '|' + (R | 0);
+      if (rayKey !== key) { rayKey = key; rayG = c.createRadialGradient(V.cx, V.cy, 0, V.cx, V.cy, R * .75); rayG.addColorStop(0, rc); rayG.addColorStop(1, 'rgba(0,0,0,0)') }
+      const rot = now * .00022;
+      c.globalAlpha = V.rays * .24; c.fillStyle = rayG; c.beginPath();
+      for (let i = 0; i < 14; i++) {
+        const a = rot + i * Math.PI * 2 / 14, a1 = a - .05, a2 = a + .05;
+        c.moveTo(V.cx, V.cy); c.lineTo(V.cx + Math.cos(a1) * R, V.cy + Math.sin(a1) * R); c.lineTo(V.cx + Math.cos(a2) * R, V.cy + Math.sin(a2) * R); c.closePath();
+      }
+      c.fill();
+    }
+    if (V.sus && !V.revealed) {
+      const R = mn * (.16 + V.charge * .26) * (1 + Math.sin(now * .02) * .05);
+      c.globalAlpha = .25 + V.charge * .55; c.drawImage(getGlowSprite(V.col), V.cx - R, V.cy - R, R * 2, R * 2);
+    }
+
+    const defDrag = Math.pow(.02, s), defGrav = 520 * s;
+    for (let i = parts.length; i--;) {
+      const p = parts[i]; p.l += s; const q = p.l / p.m;
+      if (q >= 1) {
+        parts[i] = parts[parts.length - 1]; parts.pop();
+        if (p.k === 23) firework(p.x, p.y);
+        continue;
+      }
+      const k = p.k;
+      if (k === 20) {
+        p.vx *= Math.exp(-s * 1.5); p.vy += (p.tv - p.vy) * (1 - Math.exp(-s * 2));
+        p.x += p.vx * s + Math.sin(p.sw + p.l * 3.2) * 26 * s; p.y += p.vy * s; p.rot += p.vr * s;
+        if (p.y > h + 40) { p.l = p.m; continue }
+        if (p.y < -90) continue;
+        c.globalAlpha = (q < .8 ? 1 : (1 - q) / .2) * .95; c.fillStyle = p.col;
+        c.save(); c.translate(p.x, p.y); c.rotate(p.rot); c.scale(1, Math.cos(p.fl + p.l * p.vf)); c.fillRect(-p.cw / 2, -p.ch / 2, p.cw, p.ch); c.restore();
+      } else if (k === 21) {
+        c.strokeStyle = p.col; c.globalAlpha = Math.sin(Math.PI * q) * .75; c.lineWidth = p.w * (.4 + q * .8);
+        c.beginPath(); c.arc(V.cx, V.cy, p.r + (p.R - p.r) * q * q, 0, 7); c.stroke();
+      } else if (k === 22) {
+        const d = p.d0 + (p.d1 - p.d0) * q * q, len = (p.d0 - p.d1) * .09 * (1 - q * .5) + 8, ca = Math.cos(p.a), sa = Math.sin(p.a);
+        c.strokeStyle = p.col; c.globalAlpha = Math.min(1, q * 5) * (1 - q * .25) * .9; c.lineWidth = p.s;
+        c.beginPath(); c.moveTo(V.cx + ca * d, V.cy + sa * d); c.lineTo(V.cx + ca * (d + len), V.cy + sa * (d + len)); c.stroke();
+      } else if (k === 23) {
+        p.vy += p.g * s; p.x += p.vx * s; p.y += p.vy * s;
+        add({ k: 0, x: p.x, y: p.y, vx: (rnd() - .5) * 50, vy: 40 + rnd() * 60, l: 0, m: .3 + rnd() * .25, col: rnd() < .5 ? '#ffc83d' : '#ffffff', s: 1.5, g: 60, dr: .2 });
+        c.globalAlpha = 1; c.fillStyle = '#ffffff'; c.beginPath(); c.arc(p.x, p.y, 2.6, 0, 7); c.fill();
+      } else drawFx(c, p, q, s, true, defDrag, defGrav);
+    }
+
+    if (V.flash > .01) { c.globalCompositeOperation = 'source-over'; c.globalAlpha = V.flash; c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); V.flash *= Math.exp(-s * 5.5) }
+    c.globalCompositeOperation = 'source-over'; c.globalAlpha = 1;
+    V.shk *= Math.exp(-s * 5); V.zoom *= Math.exp(-s * 4.5);
+    const amp = V.shk + (V.sus && !V.revealed ? V.charge * 2.4 : 0);
+    wrap.style.transform = amp > .05 || V.zoom > .001 ? 'translate(' + ((rnd() - .5) * amp).toFixed(1) + 'px,' + ((rnd() - .5) * amp).toFixed(1) + 'px) scale(' + (1 + V.zoom).toFixed(4) + ')' : '';
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
 function results() {
   const g = G, tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1, rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
   const rc = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' }[rank];
@@ -2278,27 +2495,59 @@ function results() {
   if (isMp) renderMpResultsBanner();
   $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; const t0 = performance.now() + 280; const tick = now => { const q = Math.max(0, Math.min(1, (now - t0) / 950)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
   if ($('#rt')) $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi) });
-  $('#bk').onclick = () => wipe(() => { $('#results').classList.remove('on'); home() });
-  soundCue('finish', rank);
-  celebrateResults(rc, rank);
+  $('#bk').onclick = () => { stopVictoryAudio(); wipe(() => { $('#results').classList.remove('on'); home() }) };
+  victorySequence(g, rank, rc);
   show('game', 'results'); pulseV = 1; shake = 10;
 }
 
 /* ---------- pause ---------- */
 function togglePause(fromButton = false) {
   if (!G) return;
-  const isMp = !!(G.other && G.other.remote);
-  if (G.state === 'play') {
-    if (!isMp) { G.state = 'pause'; vid.pause(); }
+  const g = G, isMp = !!(g.other && g.other.remote);
+  if (g.resuming) {
+    clearTimeout(g.resumeTimer);
+    g.resumeTimer = null;
+    g.resuming = false;
+    g.state = 'pause';
+    if (!isMp) { vid.pause(); resetVideoClock(g) }
+    $('#count').textContent = ''; $('#count').className = '';
+    $('#pause').classList.add('on');
+  } else if (g.state === 'play') {
+    if (!isMp) { g.state = 'pause'; vid.pause(); resetVideoClock(g) }
     $('#pause').classList.add('on'); uiSound('confirm');
   } else if ($('#pause').classList.contains('on')) {
     if (!fromButton) uiSound('back');
-    if (!isMp) {
-      const g = G;
-      G.state = 'play';
-      vid.play().then(() => trackVideoClock(g)).catch(error => console.error('Could not resume song video:', error));
-    }
     $('#pause').classList.remove('on');
+    if (isMp) return;
+    g.resuming = true;
+    const sequence = ['3', '2', '1', 'GO'], el = $('#count');
+    let i = 0;
+    const step = () => {
+      if (G !== g || !g.resuming) return;
+      el.textContent = sequence[i]; el.className = ''; void el.offsetWidth;
+      el.className = 'n' + (sequence[i] === 'GO' ? ' go' : '');
+      if (++i < sequence.length) { g.resumeTimer = setTimeout(step, 680); return }
+      g.resumeTimer = setTimeout(() => {
+        g.resumeTimer = null;
+        if (G !== g || !g.resuming) return;
+        el.textContent = ''; el.className = '';
+        const resume = () => {
+          if (G !== g || !g.resuming) return;
+          resetVideoClock(g);
+          g.frameNow = performance.now();
+          g.state = 'play'; g.resuming = false;
+          trackVideoClock(g);
+        };
+        if (!g.vok) { resume(); return }
+        vid.play().then(resume).catch(error => {
+          if (G !== g || !g.resuming) return;
+          g.resuming = false; g.state = 'pause';
+          $('#pause').classList.add('on');
+          console.error('Could not resume song video:', error);
+        });
+      }, 520);
+    };
+    step();
   }
 }
 $('#resume').onclick = () => togglePause(true); $('#quit').onclick = () => wipe(() => { $('#pause').classList.remove('on'); home() });
@@ -2597,12 +2846,28 @@ async function bgLoad() {
     if (cfg.bgSel && !bgImages.some(x => x.id === cfg.bgSel)) cfg.bgSel = bgImages.length ? bgImages[0].id : null;
   } catch (error) { console.error('Could not load background images:', error) }
   renderBgList();
+  if (mode === 'home') syncHomeBg();
 }
 function pickBg() {
   bgOff.x = bgOff.y = 0; bgCur = null;
   let pool = cfg.bgShuffle ? bgImages.slice() : bgImages.filter(x => x.id === cfg.bgSel);
   if (cfg.bgShuffle && pool.length > 1) pool = pool.filter(x => x.id !== bgLastId);
   if (pool.length) { bgCur = pool[Math.floor(Math.random() * pool.length)]; bgLastId = bgCur.id }
+}
+function showHomeBg() {
+  if (!bgCur) pickBg();
+  if (!bgCur) { hideHomeBg(); return }
+  if (bgShown !== bgCur.id) { bgShown = bgCur.id; bgEl.style.backgroundImage = 'url("' + bgCur.url + '")' }
+  bgEl.style.transform = '';
+  bgEl.classList.add('on');
+}
+function hideHomeBg() {
+  bgEl.classList.remove('on');
+  bgEl.style.transform = '';
+}
+function syncHomeBg() {
+  if (mode === 'home' && isAudioOnly(sel)) { pickBg(); showHomeBg() }
+  else hideHomeBg();
 }
 function bgKick(l) {
   if (!cfg.bgReact || !bgCur) return;

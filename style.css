@@ -291,3 +291,25 @@ select.textInput{font:inherit}
 /* auto-hide HUD in empty chart sections: fades in .7s, out 1s */
 #cv,#hl,#hr,#ttl,#prog,#mobilePause{transition:opacity .7s ease}
 #game.hudOff #cv,#game.hudOff #hl,#game.hudOff #hr,#game.hudOff #ttl,#game.hudOff #prog,#game.hudOff #mobilePause{opacity:0;transition:opacity 1s ease}
+
+#vfx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
+.rwrap{position:relative;z-index:2;will-change:transform}
+.rk{animation:none;opacity:0;will-change:transform,filter}
+.rk.spin{opacity:.78;filter:blur(1.5px);transform:scale(.94)}
+.rk.land{opacity:1;animation:rkLand .9s cubic-bezier(.2,1.4,.3,1) both,rkIdle 3.2s ease-in-out .9s infinite}
+@keyframes rkLand{0%{transform:scale(3.6) rotate(-14deg);opacity:0;filter:blur(18px)}35%{opacity:1;filter:blur(0)}62%{transform:scale(.9) rotate(2deg)}82%{transform:scale(1.05) rotate(-.6deg)}100%{transform:scale(1) rotate(0);opacity:1;filter:blur(0)}}
+@keyframes rkIdle{0%,100%{transform:scale(1)}50%{transform:scale(1.025)}}
+.rkAura{animation:none;opacity:0}
+.rwrap.charging .rkAura{opacity:.6;animation:auraBeat .55s ease-in-out infinite}
+.rwrap.revealed .rkAura{opacity:1;animation:auraIn .8s var(--ez) both,auraBeat 2.6s ease-in-out .8s infinite}
+@keyframes auraIn{from{opacity:0}to{opacity:1}}
+@keyframes auraBeat{0%,100%{transform:scale(1)}50%{transform:scale(1.14)}}
+.rkSub{opacity:0;animation:none}
+.rwrap.revealed .rkSub{animation:rkSubIn .7s var(--ez) .45s both}
+@keyframes rkSubIn{from{opacity:0;transform:translateY(14px);letter-spacing:.6em}to{opacity:1;transform:none;letter-spacing:.24em}}
+.rwrap:not(.revealed) .btns{visibility:hidden}
+.rwrap.revealed .btns{animation:up .6s var(--ez) 1s both}
+.rwrap:not(.revealed) .rbadges{opacity:0}
+.rwrap.revealed .rbadge{animation:badgePop .6s cubic-bezier(.2,1.6,.3,1) .7s both}
+.rwrap.revealed .rbadge:nth-child(2){animation-delay:.85s}
+@keyframes badgePop{from{opacity:0;transform:scale(.2) rotate(-12deg)}to{opacity:1;transform:none}}
