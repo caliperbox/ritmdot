@@ -61,10 +61,10 @@
 
 <section id="calibration" class="screen">
   <div class="calibrationPanel">
-    <p class="calibrationEyebrow">device setup · fixed 100 bpm</p>
+    <p class="calibrationEyebrow">device setup · display-synced 100 bpm</p>
     <h2 id="calibrationTitle">audio calibration</h2>
     <div id="calibrationPulse" aria-hidden="true"></div>
-    <p id="calibrationMessage" role="status">Listen to four count-in beats, then tap along for eight beats.</p>
+    <p id="calibrationMessage" role="status">Follow the sound and on-screen pulse through the count-in, then tap once per beat.</p>
     <button id="calibrationStart">start calibration</button>
     <button id="calibrationTap" hidden>tap with the beat</button>
     <button id="calibrationBack">back to settings</button>
@@ -218,8 +218,8 @@
   <p class="settingHelp">Dim the video behind the notes.</p>
   <p class="lbl">strumline opacity <span id="laneAlphaV"></span></p><input id="laneAlpha" type="range" min="0" max="1" step=".02">
   <p class="settingHelp">Change how visible the note lanes are.</p>
-  <p class="lbl">audio offset <span id="offv"></span> ms</p><input id="off" type="range" min="-150" max="150" step="5">
-  <p class="settingHelp">If notes feel out of sync with the music, adjust this or use calibration.</p>
+  <p class="lbl">audio timing adjustment <span id="offv"></span></p><input id="off" type="range" min="-150" max="150" step="5">
+  <p class="settingHelp">The adjustment is added to the built-in +150 ms baseline; 0 leaves that baseline unchanged. Calibration reports the effective offset.</p>
   <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
   <p class="settingHelp">Change how quickly notes travel.</p>

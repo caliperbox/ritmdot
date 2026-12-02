@@ -14,6 +14,11 @@ const BASE_AUDIO_OFFSET = 150;
 const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
 const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
+const signedMs = value => `${value > 0 ? '+' : ''}${value}`;
+function syncOffsetUI() {
+  $('#off').value = cfg.off;
+  $('#offv').textContent = `${signedMs(cfg.off)} ms adjustment · effective ${signedMs(audioOffsetMs())} ms`;
+}
 if (!['off', 'left', 'right'].includes(cfg.otherVar)) cfg.otherVar = 'off';
 if (typeof cfg.perfectSplash !== 'boolean') cfg.perfectSplash = true;
 if (typeof cfg.splashIntensity !== 'number' || !Number.isFinite(cfg.splashIntensity)) cfg.splashIntensity = .6;
@@ -2903,7 +2908,7 @@ function handleMidiNoteOn(note, evTime = 0) {
     return;
   }
   if (mode === 'calibration') {
-    if (!$('#calibrationTap').hidden) calibrationTap();
+    if (!$('#calibrationTap').hidden) calibrationTap(evTime);
     return;
   }
   if (mode === 'record' && recording && recording.active) {
@@ -3221,7 +3226,7 @@ function drawNotePreview(now) {
   }
   c.globalAlpha = 1;
 }
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; $('#off').value = cfg.off; $('#offv').textContent = cfg.off; $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
 $('#mpLayout').onclick = () => { cfg.mpFocus = !cfg.mpFocus; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; save() };
@@ -3241,13 +3246,57 @@ $('#noteScale').oninput = e => { cfg.noteScale = +e.target.value; noteSpriteCach
 $('#noteGlow').oninput = e => { cfg.noteGlow = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#holdStyleBtn').onclick = () => { cfg.holdStyle = HOLD_STYLES[(HOLD_STYLES.indexOf(cfg.holdStyle) + 1) % HOLD_STYLES.length]; syncNoteCustomUI(); save() };
 $('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = .6; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
-$('#off').oninput = e => { cfg.off = +e.target.value; $('#offv').textContent = cfg.off };
+$('#off').oninput = e => { cfg.off = +e.target.value; syncOffsetUI() };
 $('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×` };
 function audioOutputDelay(ctx) { return ctx ? Math.min(300, ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000) : 0 }
+function audioEventContextTime(ctx, performanceTime) {
+  if (typeof ctx.getOutputTimestamp === 'function') {
+    const timestamp = ctx.getOutputTimestamp();
+    if (timestamp && Number.isFinite(timestamp.contextTime) && Number.isFinite(timestamp.performanceTime) && timestamp.performanceTime > 0) {
+      return timestamp.contextTime + (performanceTime - timestamp.performanceTime) / 1000;
+    }
+  }
+  return ctx.currentTime + (performanceTime - performance.now() - audioOutputDelay(ctx)) / 1000;
+}
+function medianOf(values) {
+  const sorted = values.slice().sort((a, b) => a - b), middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+async function measureDisplayFramePeriod() {
+  const frames = [];
+  for (let i = 0; i < 8; i++) frames.push(await new Promise(resolve => requestAnimationFrame(resolve)));
+  const periods = [];
+  for (let i = 1; i < frames.length; i++) {
+    const period = frames[i] - frames[i - 1];
+    if (period >= 1.5 && period <= 50) periods.push(period);
+  }
+  return periods.length >= 4 ? { period: medianOf(periods), anchor: frames[frames.length - 1] } : null;
+}
+function animateCalibrationBeats(run) {
+  let index = 0;
+  const frame = now => {
+    if (calibrationRun !== run || run.finished) return;
+    while (index < run.beatTimes.length && now >= run.beatTimes[index]) {
+      const i = index++, pulse = $('#calibrationPulse');
+      pulse.classList.remove('beat'); void pulse.offsetWidth; pulse.classList.add('beat');
+      if (i === run.countIn - 1) {
+        $('#calibrationTap').hidden = false;
+        $('#calibrationMessage').textContent = `Follow the pulse and sound. Tap once on each of the next ${run.measure} beats.`;
+      }
+      if (i >= run.countIn) {
+        const done = run.errors.filter(x => x !== null).length;
+        const last = run.lastError === undefined ? '' : ` · last ${Math.abs(Math.round(run.lastError))} ms ${run.lastError < 0 ? 'early' : 'late'}`;
+        $('#calibrationMessage').textContent = `Tap with the beat · ${done}/${run.measure}${last}`;
+      }
+    }
+    if (index < run.beatTimes.length) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
 function returnFromCalibration() {
   if (calibrationRun) stopCalibrationAudio(calibrationRun);
   calibrationRun = null; G = null;
-  $('#off').value = cfg.off; $('#offv').textContent = cfg.off;
+  syncOffsetUI();
   if (calibrationReturn === 'title') {
     mode = 'title'; B.className = 'title'; show('title'); startTitleAudio();
   } else {
@@ -3267,17 +3316,23 @@ function stopCalibrationAudio(run) {
 function finishCalibration(run) {
   if (calibrationRun !== run || run.finished) return;
   run.finished = true; calibrationRun = null;
-  const errors = run.errors.slice().sort((a, b) => a - b);
+  const errors = run.errors.filter(x => x !== null);
   $('#calibrationTap').hidden = true; $('#calibrationStart').hidden = false; $('#calibrationStart').textContent = 'calibrate again';
   if (errors.length < Math.max(3, Math.ceil(run.measure * .6))) {
     $('#calibrationMessage').textContent = `Only ${errors.length} clean taps. Try again and tap once on each beat.`;
     return;
   }
-  const middle = errors.length >> 1, median = errors.length % 2 ? errors[middle] : (errors[middle - 1] + errors[middle]) / 2;
+  const median = medianOf(errors), spread = medianOf(errors.map(error => Math.abs(error - median)));
+  if (spread > 25) {
+    $('#calibrationTitle').textContent = 'try again';
+    $('#calibrationMessage').textContent = `No offset change made: typical tap deviation was ${Math.round(spread)} ms. Try again and tap more steadily.`;
+    return;
+  }
   cfg.off = Math.max(-150, Math.min(150, Math.round((median - BASE_AUDIO_OFFSET) / 5) * 5)); save();
-  $('#off').value = cfg.off; $('#offv').textContent = cfg.off;
+  syncOffsetUI();
   $('#calibrationTitle').textContent = 'offset saved';
-  $('#calibrationMessage').textContent = `Audio offset set to ${cfg.off > 0 ? '+' : ''}${cfg.off} ms from ${errors.length} taps.`;
+  const timing = median === 0 ? 'on beat' : `${Math.round(Math.abs(median))} ms ${median < 0 ? 'early' : 'late'}`;
+  $('#calibrationMessage').textContent = `Effective offset set to ${signedMs(audioOffsetMs())} ms (adjustment ${signedMs(cfg.off)} ms from the +${BASE_AUDIO_OFFSET} ms default), based on ${errors.length} consistent taps. Median timing: ${timing}.`;
 }
 async function startCalibration(short = false) {
   const fromTitle = mode === 'title' || calibrationReturn === 'title';
@@ -3296,43 +3351,50 @@ async function startCalibration(short = false) {
     if (fromTitle) { $('#titleSoundStatus').textContent = 'audio calibration could not start'; startTitleAudio() }
     return;
   }
+  const displayTiming = await measureDisplayFramePeriod();
+  if (!displayTiming) {
+    $('#calibrationMessage').textContent = 'Could not measure screen refresh timing. Keep the tab visible and try again.';
+    if (fromTitle) startTitleAudio();
+    return;
+  }
   const bpm = 100, interval = 60000 / bpm, countIn = calibrationShort ? 2 : 4, measure = calibrationShort ? 4 : 8, lead = 800;
-  const ctxStart = sfxCtx.currentTime + lead / 1000, perfStart = performance.now() + lead;
-  const audibleDelay = audioOutputDelay(sfxCtx), run = calibrationRun = { bpm, interval, countIn, measure, perfStart, audibleDelay, errors: Array(measure).fill(null), nodes: [], finished: false };
+  const framePeriod = displayTiming.period, frameAnchor = displayTiming.anchor;
+  const firstBeat = frameAnchor + Math.ceil((performance.now() + lead - frameAnchor) / framePeriod) * framePeriod;
+  const run = calibrationRun = { bpm, interval, countIn, measure, beatTimes: [], errors: Array(measure).fill(null), nodes: [], finished: false };
   G = { s: { bpm }, notes: [], holds: [null, null, null, null], end: Infinity, t: 0, frameNow: 0, ni: 0, state: 'play', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 1, red: 0, vok: false, lastSc: '0', lastScAt: 0, lastAc: '100.0%', lastProg: -1, selfLabel: '', otherLabel: '' };
   updateViewportMetrics();
   mode = 'calibration'; B.className = 'game'; vid.pause();
   $('#calibrationBack').textContent = calibrationReturn === 'title' ? 'back to title' : 'back to settings';
   $('#calibrationTitle').textContent = 'audio calibration'; $('#calibrationStart').hidden = true; $('#calibrationTap').hidden = true;
-  $('#calibrationMessage').textContent = `Listen to ${countIn} count-in beats, then tap once on each of the next ${measure}.`;
+  $('#calibrationMessage').textContent = `Follow ${countIn} count-in beats, then tap once on each of the next ${measure}.`;
   show('game', 'calibration');
-  const timer = (fn, at) => setTimeout(() => { if (calibrationRun === run) fn() }, Math.max(0, at - performance.now()));
   for (let i = 0; i < countIn + measure; i++) {
-    const ctxAt = ctxStart + i * interval / 1000, pulseAt = perfStart + i * interval + audibleDelay;
+    const pulseAt = firstBeat + Math.round(i * interval / framePeriod) * framePeriod;
+    const ctxAt = audioEventContextTime(sfxCtx, pulseAt);
+    run.beatTimes.push(pulseAt);
     run.nodes.push(calibrationClick(ctxAt, i === 0 || i === countIn));
-    timer(() => {
-      const pulse = $('#calibrationPulse'); pulse.classList.remove('beat'); void pulse.offsetWidth; pulse.classList.add('beat');
-      if (i === countIn - 1) { $('#calibrationTap').hidden = false; $('#calibrationMessage').textContent = `Get ready. Tap once on each of the next ${measure} beats.` }
-      if (i >= countIn) $('#calibrationMessage').textContent = `Tap with the beat · ${run.errors.filter(x => x !== null).length}/${measure}`;
-    }, pulseAt);
   }
-  timer(() => finishCalibration(run), perfStart + (countIn + measure - 1) * interval + audibleDelay + interval * .52);
+  animateCalibrationBeats(run);
+  setTimeout(() => { if (calibrationRun === run) finishCalibration(run) }, Math.max(0, run.beatTimes[countIn + measure - 1] + interval * .52 - performance.now()));
 }
-function calibrationTap() {
+function calibrationTap(event) {
   const run = calibrationRun; if (!run || run.finished) return;
-  const first = run.perfStart + run.countIn * run.interval + run.audibleDelay;
-  const index = Math.round((performance.now() - first) / run.interval);
+  const now = performance.now(), timestamp = typeof event === 'number' ? event : event && event.timeStamp;
+  const eventTime = Number.isFinite(timestamp) && timestamp > 0 && timestamp <= now && now - timestamp < 1000 ? timestamp : now;
+  const first = run.beatTimes[run.countIn];
+  const index = Math.round((eventTime - first) / run.interval);
   if (index < 0 || index >= run.measure || run.errors[index] !== null) return;
-  const error = performance.now() - (first + index * run.interval);
+  const error = eventTime - run.beatTimes[run.countIn + index];
   if (Math.abs(error) > run.interval * .48) return;
   run.errors[index] = error;
+  run.lastError = error;
   const done = run.errors.filter(x => x !== null).length;
-  $('#calibrationMessage').textContent = `Tap with the beat · ${done}/${run.measure}`;
+  $('#calibrationMessage').textContent = `Tap with the beat · ${done}/${run.measure} · last ${Math.abs(Math.round(error))} ms ${error < 0 ? 'early' : 'late'}`;
   if (done === run.measure) finishCalibration(run);
 }
 $('#calibrateOffset').onclick = () => startCalibration(false);
 $('#calibrationStart').onclick = () => startCalibration(calibrationShort);
-$('#calibrationTap').addEventListener('pointerdown', e => { e.preventDefault(); calibrationTap() });
+$('#calibrationTap').addEventListener('pointerdown', e => { e.preventDefault(); calibrationTap(e) });
 $('#calibrationBack').onclick = returnFromCalibration;
 $('#mobilePause').addEventListener('pointerdown', e => e.stopPropagation());
 $('#skipIntro').addEventListener('pointerdown', e => e.stopPropagation());
@@ -3401,7 +3463,7 @@ addEventListener('keydown', e => {
     if (lane !== undefined) { e.preventDefault(); recordPresses.set(`key:${lane}`, { lane, at: performance.now(), beat: +(mediaClockMs() * recording.bpm / 60000).toFixed(3) }); showRecordHold(lane, true) }
   } else if (mode === 'calibration') {
     if (k === 'escape') { returnFromCalibration(); return }
-    if (e.code === 'Space' && !e.repeat && !$('#calibrationTap').hidden) { e.preventDefault(); calibrationTap() }
+    if (e.code === 'Space' && !e.repeat && !$('#calibrationTap').hidden) { e.preventDefault(); calibrationTap(e) }
   } else if (mode === 'game' && G) {
     if (k === 'escape') return togglePause(); if (e.repeat) return;
     const i = keyToLane.get(k);
