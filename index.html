@@ -1,7 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Ritm</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
+<meta name="theme-color" content="#0f0c0b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/ritm-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css"></head>
@@ -17,6 +19,7 @@
     <span>RITM <i>///</i> FREQUENCY 001</span>
     <div class="titleHeaderActions">
       <span id="titleSoundStatus" role="status">tap anywhere to enable audio</span>
+      <button id="installTitleButton" class="installAppButton" hidden>install app</button>
       <button id="fsTitleBtn" title="Toggle fullscreen (F)">fullscreen</button>
     </div>
   </header>
@@ -40,9 +43,11 @@
       <h1>RITM<i>.</i></h1>
       <div class="topActions">
         <button id="backTitle" title="Back to the title screen">back</button><button id="mpBadge" hidden></button>
+        <button id="installHomeButton" class="installAppButton" hidden>install app</button>
         <button id="fsBtn" title="Toggle fullscreen (F)">fullscreen</button>
       </div>
     </div>
+    <div id="mpRequestNotice" role="status" hidden><span id="mpRequestText"></span><button id="mpShowRequest">view requested song</button></div>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
     <footer><button id="openSet">settings &amp; controls</button><button id="createSong">create song</button><button id="openMp">multiplayer</button><span>New? Settings explain controls, timing &amp; visuals.</span><span>Calibration is Recommended</span></footer>
@@ -312,8 +317,15 @@
 <div id="midiToast" role="status" aria-live="polite" hidden></div>
 <div id="wipe"></div>
 <div id="fps" hidden></div>
+<aside id="installPrompt" role="dialog" aria-labelledby="installPromptTitle" aria-describedby="installPromptDescription" hidden>
+  <div class="installPromptHead"><h2 id="installPromptTitle">Install Ritm</h2><button id="dismissInstallPrompt" aria-label="Dismiss install prompt">×</button></div>
+  <p id="installPromptDescription">Add Ritm to your device for a full-screen app experience.</p>
+  <button id="confirmInstall" class="installConfirm">install app <span>↗</span></button>
+</aside>
 
 <!-- add one script line per song. each song file lives in /songs, its video in /vids -->
+<script src="songs/tutorial.js"></script>
+<script src="songs/sweden.js"></script>
 <script src="songs/sillybnuy.js"></script>
 <script src="songs/sillybilly.js"></script>
 <script src="songs/etude.js"></script>
@@ -328,7 +340,9 @@
 <script src="songs/sevenseas.js"></script>
 <script src="songs/retrynow.js"></script>
 <script src="songs/ghost.js"></script>
+<script src="songs/wonderwall.js"></script>
 
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="game.js"></script>
+<script src="pwa.js"></script>
 </body></html>

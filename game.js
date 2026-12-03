@@ -202,6 +202,7 @@ const mp = {
   peer: null, conn: null, role: null, code: '',
   myName: cleanText(cfg.mpName) || '', peerName: '',
   connected: false, song: null,
+  request: null, requestedSong: null,
   hostVi: 0, guestVi: 0, hostReady: false, guestReady: false,
   startTimer: null, peerResult: null,
   peerScore: 0, peerCombo: 0, peerAcc: 100, lastSyncAt: 0
@@ -248,21 +249,31 @@ function renderMpBoard() {
   el.innerHTML = h; el.hidden = false;
 }
 function syncMpBadge() {
-  const tb = $('#titleMp'); if (tb) tb.textContent = mp.role ? ('party ' + mp.code) : 'multiplayer';
+  const requestSuffix = mp.role === 'host' && mp.request ? ` · request: ${mp.request.title}` : '';
+  const tb = $('#titleMp'); if (tb) tb.textContent = mp.role ? ('party ' + mp.code + requestSuffix) : 'multiplayer';
   const pbtn = $('#practiceBtn'); if (pbtn) pbtn.hidden = mpActive();
   renderMpBoard();
   const badge = $('#mpBadge');
   if (!mp.role) { badge.hidden = true; return }
   badge.hidden = false;
   badge.textContent = mp.connected
-    ? `party · ${mp.code} · ${mp.peerName || 'partner'}`
-    : `hosting · ${mp.code}`;
+    ? `party · ${mp.code} · ${mp.peerName || 'partner'}${requestSuffix}`
+    : `hosting · ${mp.code}${requestSuffix}`;
+}
+function updateMpRequestUI() {
+  const notice = $('#mpRequestNotice');
+  if (!notice) return;
+  const request = mp.role === 'host' ? mp.request : null;
+  notice.hidden = !request;
+  if (!request) return;
+  $('#mpRequestText').textContent = `${request.name} requested “${request.title}”${request.available ? '.' : ' — you do not have this song.'}`;
+  $('#mpShowRequest').hidden = !request.available;
 }
 function updateMpLobbyUI() {
   const inRoom = !!mp.role;
   $('#mpSetupView').hidden = inRoom;
   $('#mpLobbyView').hidden = !inRoom;
-  if (!inRoom) { syncMpBadge(); return }
+  if (!inRoom) { syncMpBadge(); updateMpRequestUI(); return }
   $('#mpCodeDisplay').textContent = mp.code || '----';
   const hostName = mp.role === 'host' ? (mp.myName || 'Host') : (mp.peerName || 'Host');
   const guestName = mp.role === 'guest' ? (mp.myName || 'Guest') : (mp.connected ? (mp.peerName || 'Guest') : 'Waiting for player…');
@@ -271,9 +282,10 @@ function updateMpLobbyUI() {
   $('#mpGuestDot').classList.toggle('on', mp.connected);
   $('#mpBrowseBtn').hidden = !(mp.role === 'host' && mp.connected);
   $('#mpLobbyHint').textContent = mp.connected
-    ? (mp.role === 'host' ? 'Partner connected! Close or click "pick a song" and hit play on any song.' : 'Connected! Waiting for the host to pick a song…')
+    ? (mp.role === 'host' ? 'Partner connected! Close or click "pick a song" and hit play on any song.' : (mp.requestedSong ? `Request sent: ${mp.requestedSong.title}. Waiting for the host…` : 'Connected! Waiting for the host to pick a song…'))
     : 'Share this 4-letter code so a friend can join your party.';
   syncMpBadge();
+  updateMpRequestUI();
 }
 function disconnectMp(silent = false) {
   clearTimeout(mp.startTimer);
@@ -281,6 +293,7 @@ function disconnectMp(silent = false) {
   if (mp.peer) { try { mp.peer.destroy() } catch (e) {} mp.peer = null }
   mp.role = null; mp.code = ''; mp.peerName = ''; mp.connected = false;
   mp.song = null; mp.peerResult = null; mp.xfer = null; mp.need = false; mp.guestBusy = false; mp.sending = null; mp.xferErr = false;
+  mp.request = null; mp.requestedSong = null;
   $('#mpReady').classList.remove('on');
   $('#mpHud').hidden = true;
   if (!silent) $('#mpStatus').textContent = 'Left the party.';
@@ -297,6 +310,8 @@ function bindMpConnection(conn) {
   conn.on('close', () => {
     const wasConnected = mp.connected;
     mp.connected = false; mp.conn = null; mp.peerName = '';
+    mp.request = null;
+    updateMpRequestUI();
     clearTimeout(mp.startTimer);
     $('#mpReady').classList.remove('on');
     $('#mpHud').hidden = true;
@@ -548,9 +563,34 @@ function handleMpMessage(msg) {
     const local = S.find(x => x.id === incoming.id) || S.find(x => x.title === incoming.title && x.artist === incoming.artist);
     const songObj = local ? Object.assign({}, incoming, { video: local.video, id: local.id }) : incoming;
     mp.xfer = null; mp.xferErr = false; mp.need = !local && !isLink(incoming.video || '');
+    mp.requestedSong = null;
     openMpReady(songObj, msg.hostVi | 0, msg.guestVi | 0);
+    updateMpLobbyUI();
+    if (mode === 'home' && sel) pick(si);
     if (mp.need) mpSend({ type: 'mp_need', id: incoming.id });
     else if (!local) installSong(songObj, null);
+  } else if (msg.type === 'mp_request') {
+    if (mp.role !== 'host') return;
+    const id = String(msg.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+    const title = cleanText(msg.title);
+    const artist = cleanText(msg.artist);
+    if (!title) return;
+    const song = S.find(s => s.id === id) || S.find(s => s.title.toLowerCase() === title.toLowerCase() && s.artist.toLowerCase() === artist.toLowerCase());
+    mp.request = {
+      id,
+      title: song ? song.title : title,
+      name: mp.peerName || 'Guest',
+      available: !!song
+    };
+    if (song && mode === 'home') {
+      const requestedIndex = view.indexOf(song);
+      if (requestedIndex >= 0) pick(requestedIndex);
+    }
+    updateMpRequestUI();
+    syncMpBadge();
+    $('#mpStatus').textContent = song
+      ? `${mp.request.name} requested "${song.title}".`
+      : `${mp.request.name} requested "${title}", but it is not in your crate.`;
   } else if (msg.type === 'mp_var') {
     if (mp.role === 'host') mp.guestVi = msg.vi | 0;
     else mp.hostVi = msg.vi | 0;
@@ -653,29 +693,21 @@ function renderMpResultsBanner() {
   const peerAcc = Number.isFinite(pr.acc) ? pr.acc : 1;
   const peerScore = +pr.score || 0;
   const peerMisses = pr.m | 0;
-  const outcome = G.score > peerScore ? 'VICTORY' : G.score < peerScore ? 'RUNNER-UP' : 'TIE';
+  const outcome = G.score > peerScore ? 'WIN' : G.score < peerScore ? 'LOSS' : 'TIE';
+  const myVarName = variants(G.s)[G.vi] ? variants(G.s)[G.vi].name : 'Main';
   logMpMatch(myName, peerName, myAcc, peerAcc, peerScore);
-  const accWinner = Math.abs(myAcc - peerAcc) < 1e-6
-    ? `Tie (${(myAcc * 100).toFixed(2)}%)`
-    : myAcc > peerAcc
-      ? `${myName} (${(myAcc * 100).toFixed(2)}% vs ${(peerAcc * 100).toFixed(2)}%)`
-      : `${peerName} (${(peerAcc * 100).toFixed(2)}% vs ${(myAcc * 100).toFixed(2)}%)`;
-  const scoreWinner = G.score === peerScore
-    ? `Tie (${Math.round(G.score).toLocaleString()})`
-    : G.score > peerScore
-      ? `${myName} (${Math.round(G.score).toLocaleString()} vs ${Math.round(peerScore).toLocaleString()})`
-      : `${peerName} (${Math.round(peerScore).toLocaleString()} vs ${Math.round(G.score).toLocaleString()})`;
-  const missWinner = G.m === peerMisses
-    ? `Tie (${G.m})`
-    : G.m < peerMisses
-      ? `${myName} (${G.m} vs ${peerMisses})`
-      : `${peerName} (${peerMisses} vs ${G.m})`;
-  wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${peerName} (${pr.varName || peerName})</span><em>${outcome}</em></div>`
-    + `<div class="mpResultsSub"><span>Rank ${pr.rank} · ${Math.round(peerScore).toLocaleString()} pts</span><span>${(peerAcc * 100).toFixed(2)}%</span></div>`
-    + `<div class="mpAwards">`
-    + `<div class="mpAwardRow"><span>most accuracy</span><strong>${accWinner}</strong></div>`
-    + `<div class="mpAwardRow"><span>highest score</span><strong>${scoreWinner}</strong></div>`
-    + `<div class="mpAwardRow"><span>least misses</span><strong>${missWinner}</strong></div>`
+  const myRank = myAcc >= .95 ? 'S' : myAcc >= .88 ? 'A' : myAcc >= .75 ? 'B' : myAcc >= .6 ? 'C' : 'D';
+  const statRows = [
+    ['score', Math.round(G.score).toLocaleString(), Math.round(peerScore).toLocaleString()],
+    ['accuracy', `${(myAcc * 100).toFixed(2)}%`, `${(peerAcc * 100).toFixed(2)}%`],
+    ['misses', G.m, peerMisses],
+    ['max combo', G.max, pr.max | 0],
+    ['rank', myRank, pr.rank || '—']
+  ];
+  wrap.innerHTML = `<div class="mpResultsHead"><span>match vs ${peerName}</span><em>${outcome}</em></div>`
+    + `<div class="mpResultsSub"><span>You · ${myVarName}</span><span>${peerName} · ${pr.varName || 'Main'}</span></div>`
+    + `<div class="mpCompare"><div class="mpCompareRow mpCompareHead"><span>stat</span><strong>you</strong><strong>${peerName}</strong></div>`
+    + statRows.map(row => `<div class="mpCompareRow"><span>${row[0]}</span><strong>${row[1]}</strong><strong>${row[2]}</strong></div>`).join('')
     + `</div>`;
 }
 $('#openMp').onclick = openMpModal;
@@ -699,6 +731,14 @@ $('#copyMpCode').onclick = async () => {
   }
 };
 $('#mpBrowseBtn').onclick = () => { closeMpModal(); if (mode === 'title') enterMainMenu() };
+$('#mpShowRequest').onclick = () => {
+  const request = mp.request;
+  if (!request || !request.available || mode !== 'home') return;
+  $('#q').value = request.title;
+  renderList();
+  const requestedIndex = view.findIndex(song => song.id === request.id || song.title.toLowerCase() === request.title.toLowerCase());
+  if (requestedIndex >= 0) pick(requestedIndex);
+};
 $('#leaveMp').onclick = () => disconnectMp(false);
 $('#mpReadyBtn').onclick = () => {
   if (!mpActive()) return;
@@ -924,7 +964,10 @@ function pick(i) {
   $('#list').children[si].scrollIntoView({ block: 'center', behavior: 'smooth' });
   const b = best[bestKey(sel, varIdx(sel))];
   const em = extractedMedia.get(sel.id);
-  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM — ${variationNoteCount(sel)} notes</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">play <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
+  const playLabel = mp.role === 'guest'
+    ? (mp.requestedSong && mp.requestedSong.id === sel.id ? 'request sent' : 'request')
+    : 'play';
+  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM — ${variationNoteCount(sel)} notes</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">${playLabel} <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
   $('#play').onclick = play;
   const prBtn = $('#practiceBtn'); if (prBtn) prBtn.onclick = playPractice;
   $('#shufflePick').onclick = shufflePlay;
@@ -963,12 +1006,19 @@ $('#list').onclick = e => {
   const li = e.target.closest('li[data-i]'); if (!li) return; +li.dataset.i === si ? play() : pick(+li.dataset.i) };
 function play() {
   if (!sel || mode !== 'home') return;
-  if (mpActive()) {
-    if (mp.role !== 'host') {
+  if (mp.role === 'guest') {
+    if (!mpActive()) {
       openMpModal();
-      $('#mpStatus').textContent = 'Only the party host can pick a song.';
+      $('#mpStatus').textContent = 'Reconnect to the host before requesting a song.';
       return;
     }
+    mp.requestedSong = { id: sel.id, title: sel.title };
+    mpSend({ type: 'mp_request', id: sel.id, title: sel.title, artist: sel.artist });
+    updateMpLobbyUI();
+    pick(si);
+    return;
+  }
+  if (mpActive()) {
     const vs = variants(sel);
     const hostVi = varIdx(sel);
     const guestVi = vs.length > 1 ? (hostVi + 1) % vs.length : 0;
@@ -979,6 +1029,11 @@ function play() {
       ...(sel.variations ? { variations: sel.variations } : { chart: sel.chart })
     };
     mpSend({ type: 'mp_song', song: shareSong, hostVi, guestVi });
+    if (mp.request && (mp.request.id === sel.id || mp.request.title.toLowerCase() === sel.title.toLowerCase())) {
+      mp.request = null;
+      updateMpRequestUI();
+      syncMpBadge();
+    }
     openMpReady(sel, hostVi, guestVi);
     return;
   }

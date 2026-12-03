@@ -59,6 +59,8 @@ h1{font:800 clamp(72px,12vw,180px)/.78 var(--d);letter-spacing:-.06em;margin-lef
 h1 i{color:var(--red);font-style:normal}
 #mpBadge,#fsBtn,#fsTitleBtn{padding:7px 14px;border:1px solid var(--red);border-radius:99px;background:rgba(255,74,28,.14);color:var(--bone);font:500 11px var(--m);letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;transition:transform .25s var(--ez),background .25s,border-color .25s}
 #fsBtn,#fsTitleBtn{border-color:rgba(239,228,208,.35);background:rgba(239,228,208,.06)}
+#installTitleButton,#installHomeButton{padding:7px 14px;border:1px solid #4fe3b0;border-radius:99px;background:rgba(79,227,176,.12);color:#4fe3b0;font:500 11px var(--m);letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;transition:transform .25s var(--ez),background .25s}
+#installTitleButton:hover,#installHomeButton:hover{transform:scale(1.04);background:rgba(79,227,176,.24)}
 #fsBtn.on,#fsTitleBtn.on{border-color:#4fe3b0;background:rgba(79,227,176,.14)}
 #mpBadge:hover,#fsBtn:hover,#fsTitleBtn:hover{background:var(--red);border-color:var(--red);color:var(--ink);transform:scale(1.04)}
 .search{display:flex;gap:12px;margin:4vh 0 2vh;padding-bottom:10px;border-bottom:1px solid var(--mute);transition:border-color .3s}
@@ -158,10 +160,13 @@ footer button:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
 .mpResultsHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font:800 16px var(--d);letter-spacing:.04em}
 .mpResultsHead em{font-style:normal;color:var(--red);font-size:12px;letter-spacing:.16em}
 .mpResultsSub{display:flex;justify-content:space-between;color:var(--mute);font-size:12px}
-.mpAwards{margin-top:10px;padding-top:8px;border-top:1px solid rgba(239,228,208,.14);display:grid;gap:5px}
-.mpAwardRow{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:12px}
-.mpAwardRow span{color:var(--mute)}
-.mpAwardRow strong{font:800 13px var(--d);color:var(--bone);text-align:right}
+.mpCompare{margin-top:10px;border-top:1px solid rgba(239,228,208,.14)}
+.mpCompareRow{display:grid;grid-template-columns:minmax(74px,.8fr) repeat(2,minmax(0,1fr));gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid rgba(239,228,208,.1);font-size:12px}
+.mpCompareRow span{color:var(--mute);text-transform:capitalize}
+.mpCompareRow strong{text-align:right;font:800 13px var(--d);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mpCompareHead{color:var(--red);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+#mpRequestNotice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0;padding:10px 12px;border:1px solid rgba(255,74,28,.55);background:rgba(255,74,28,.08);font-size:12px}
+#mpRequestNotice button{flex:none;padding:6px 10px;border:1px solid rgba(239,228,208,.35);border-radius:99px;font:500 10px var(--m);letter-spacing:.06em;text-transform:uppercase}
 /* keys & inputs */
 #keys{display:flex;gap:12px}
 .k{width:78px;height:78px;border:2px solid var(--c);font:800 30px var(--d);display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;line-height:1;transition:.25s var(--ez)}
@@ -211,6 +216,13 @@ input[type=range]{width:100%;accent-color:var(--red)}
 #midiToast{position:fixed;top:max(16px,env(safe-area-inset-top));left:50%;transform:translateX(-50%) translateY(-16px);z-index:65;padding:10px 18px;border:1px solid #4fe3b0;border-radius:99px;background:rgba(15,12,11,.94);color:var(--bone);font:500 12px var(--m);letter-spacing:.06em;box-shadow:0 12px 34px rgba(0,0,0,.55);cursor:pointer;opacity:0;pointer-events:none;max-width:92vw;text-align:center;transition:opacity .28s var(--ez),transform .28s var(--ez)}
 #midiToast.on{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
 #midiToast b{color:#4fe3b0;font-weight:500}
+#installPrompt{position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));z-index:70;width:min(350px,calc(100vw - 32px));display:flex;flex-direction:column;gap:12px;padding:18px;border:1px solid rgba(239,228,208,.28);background:rgba(15,12,11,.96);box-shadow:0 16px 48px rgba(0,0,0,.55);backdrop-filter:blur(14px);animation:up .35s var(--ez) both}
+.installPromptHead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.installPromptHead h2{font:800 22px var(--d)}
+.installPromptHead button{font:500 24px/1 var(--m);color:var(--mute)}
+#installPrompt p{color:var(--mute);font-size:12px;line-height:1.6}
+.installConfirm{align-self:flex-start;display:flex;align-items:center;gap:20px;padding:9px 16px;border:1px solid var(--red);border-radius:99px;background:var(--red);color:var(--ink);font:800 14px var(--d);text-transform:uppercase}
+.installConfirm span{font:500 16px var(--m)}
 #wipe{position:fixed;inset:0;background:var(--red);z-index:80;pointer-events:none;clip-path:polygon(0 0,0 0,-30% 100%,-30% 100%)}
 #wipe.in{animation:wi .5s cubic-bezier(.7,0,.2,1) forwards}#wipe.out{animation:wo .55s cubic-bezier(.7,0,.2,1) forwards}
 @keyframes wi{from{clip-path:polygon(0 0,0 0,-30% 100%,-30% 100%)}to{clip-path:polygon(0 0,130% 0,100% 100%,-30% 100%)}}
