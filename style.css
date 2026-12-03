@@ -74,7 +74,9 @@ h1 i{color:var(--red);font-style:normal}
 .pips{display:inline-flex;gap:3px}.pips i{width:6px;height:15px;border:1px solid currentColor;opacity:.4}.pips i.on{background:var(--red);border-color:var(--red);opacity:1}
 .none{padding:20px;color:var(--mute);cursor:default!important}
 footer{display:flex;flex-wrap:wrap;gap:14px;justify-content:space-between;color:var(--mute);font-size:12px;padding-top:2vh}
-footer button:hover{color:var(--red)}
+footer button{padding:7px 12px;border:1px solid rgba(239,228,208,.3);border-radius:99px;background:rgba(239,228,208,.06);color:var(--bone);font-size:11px;letter-spacing:.08em;text-transform:uppercase;transition:transform .2s var(--ez),background .2s,border-color .2s,color .2s}
+footer button:hover{transform:translateY(-1px);background:var(--red);border-color:var(--red);color:var(--ink)}
+footer button:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
 .right{position:relative}
 #info{position:absolute;left:4vw;bottom:6vh}
 #info>*{animation:up .6s var(--ez) both}#info>*:nth-child(2){animation-delay:.07s}#info>*:nth-child(3){animation-delay:.14s}
@@ -376,3 +378,40 @@ select.textInput{font:inherit}
 .rwrap.revealed .rbadge{animation:badgePop .6s cubic-bezier(.2,1.6,.3,1) .7s both}
 .rwrap.revealed .rbadge:nth-child(2){animation-delay:.85s}
 @keyframes badgePop{from{opacity:0;transform:scale(.2) rotate(-12deg)}to{opacity:1;transform:none}}
+
+/* ---- additions: title buttons, chooser, library, leaderboard, practice ---- */
+button:disabled{opacity:.35;cursor:default;pointer-events:none}
+.titleRow{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.titleSec{padding:10px 22px;border:1px solid rgba(239,228,208,.32);border-radius:99px;background:rgba(239,228,208,.05);color:var(--bone);font:500 12px var(--m);letter-spacing:.14em;text-transform:uppercase;transition:transform .25s var(--ez),background .25s,border-color .25s,color .25s}
+.titleSec:hover{background:var(--red);border-color:var(--red);color:var(--ink);transform:translateY(-2px)}
+#backTitle{padding:7px 14px;border:1px solid rgba(239,228,208,.35);border-radius:99px;background:rgba(239,228,208,.06);color:var(--bone);font:500 11px var(--m);letter-spacing:.12em;text-transform:uppercase;white-space:nowrap;transition:transform .25s var(--ez),background .25s,border-color .25s}
+#backTitle:hover{background:var(--red);border-color:var(--red);color:var(--ink);transform:scale(1.04)}
+.pracBtn{padding:13px 24px;border:1px solid var(--bone);border-radius:99px;font:800 16px var(--d);transition:transform .3s var(--ez),background .25s,color .25s}
+.pracBtn:hover{background:var(--bone);color:var(--ink);transform:scale(1.06) rotate(-2deg)}
+#createChoice,#libraryModal{z-index:26}
+.libList{display:flex;flex-direction:column;gap:8px;width:100%;max-height:44vh;overflow-y:auto}
+.libRow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 14px;border:1px solid rgba(239,228,208,.18);background:rgba(15,12,11,.65)}
+.libRow strong{display:block;font:800 18px var(--d)}
+.libRow small{color:var(--mute);font-size:11px}
+.libBtns{display:flex;gap:8px;flex:none}
+#pauseNote:empty{display:none}
+#mpBoard{position:absolute;right:3vw;top:5vh;width:min(330px,32vw);padding:12px 14px;border:1px solid rgba(239,228,208,.2);background:rgba(15,12,11,.78);backdrop-filter:blur(6px);animation:up .5s var(--ez) both}
+#mpBoard h5{margin:0 0 6px;color:var(--red);font:500 10px var(--m);letter-spacing:.18em;text-transform:uppercase}
+#mpBoard h5:not(:first-child){margin-top:12px}
+.mbRow{display:grid;grid-template-columns:16px minmax(0,1fr) auto auto auto;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid rgba(239,228,208,.1);font-size:12px}
+.mbRow b{color:var(--red)}
+.mbRow em{font-style:normal;color:var(--mute)}
+.mbRow strong{font:800 13px var(--d);font-variant-numeric:tabular-nums}
+.mbHead{color:var(--mute);font-size:9px;letter-spacing:.1em;text-transform:uppercase;border-bottom-color:rgba(239,228,208,.22)}
+.mbRecent{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:11px}
+.mbRecent em{font-style:normal;color:var(--mute);text-align:right}
+@media(max-width:800px) and (orientation:portrait){#mpBoard{position:static;width:auto;margin:0 6vw 8px;max-height:24vh;overflow:auto}}
+#practicePanel{position:fixed;right:max(14px,env(safe-area-inset-right));top:max(150px,22vh);z-index:22;width:min(310px,88vw);display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+#prToggle{padding:7px 14px;border:1px solid #4fe3b0;border-radius:99px;background:rgba(15,12,11,.92);color:#4fe3b0;font:500 11px var(--m);letter-spacing:.12em;text-transform:uppercase}
+#prBody{width:100%;padding:12px 14px;border:1px solid rgba(239,228,208,.22);background:rgba(15,12,11,.93);backdrop-filter:blur(8px);display:flex;flex-direction:column;gap:9px}
+.prRow{display:grid;grid-template-columns:44px 1fr auto;gap:8px;align-items:center;font-size:11px;color:var(--mute)}
+.prRow b{color:var(--bone);font-weight:500;text-align:right;white-space:nowrap;font-size:11px}
+.prBtns{display:flex;flex-wrap:wrap;gap:6px}
+.prBtns button{flex:1 1 auto;padding:7px 10px;border:1px solid rgba(239,228,208,.3);border-radius:99px;font:500 11px var(--m);letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;transition:.2s var(--ez)}
+.prBtns button:hover,.prBtns button.on{background:var(--bone);border-color:var(--bone);color:var(--ink)}
+.prHint{color:var(--mute);font-size:10px;letter-spacing:.04em}

@@ -61,6 +61,7 @@ const otherVarLabel = v => v === 'left' ? 'left priority' : v === 'right' ? 'rig
 // ---------- variations ----------
 const variants = s => s.variations && s.variations.length ? s.variations : [{ name: 'Main', chart: s.chart }];
 const varIdx = s => Math.min(Math.max(0, cfg.vars[s.id] | 0), variants(s).length - 1);
+const variationNoteCount = (s, i = varIdx(s)) => variants(s)[i].chart.length;
 const varLabel = (s, i) => variants(s).length > 1 ? ` (${variants(s)[i].name})` : '';
 const bestKey = (s, i) => i ? `${s.id}#${i}` : s.id;
 const vtag = s => variants(s).length > 1 ? `<span class="vtag">${variants(s)[varIdx(s)].name}</span>` : '';
@@ -133,7 +134,7 @@ function startVideo(g, tries = 0) {
     g.timers.push(setTimeout(() => startVideo(g, tries + 1), 100)); return;
   }
   if (vLoad && vLoad.done) { g.vok = false; g.frameNow = performance.now(); g.state = 'play'; return }
-  vid.pause(); vid.muted = true; vid.volume = cfg.vol;
+  vid.pause(); vid.muted = true; vid.volume = cfg.vol; if (g.practice) applyPracticeRate(g);
   try { vid.currentTime = 0 } catch (e) {}
   if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
   vid.play().then(() => {
@@ -189,7 +190,7 @@ function accurateGameClockMs(evTime = 0) {
   if (G.state === 'play' && G.frameNow && !(G.vok && vid.readyState < 3)) {
     const now = performance.now();
     const t = (evTime > 0 && evTime <= now && now - evTime < 50) ? evTime : now;
-    return Math.max(0, G.t + Math.max(-40, Math.min(50, t - G.frameNow)));
+    return Math.max(0, G.t + Math.max(-40, Math.min(50, t - G.frameNow)) * (G.rate || 1));
   }
   return G.t;
 }
@@ -212,7 +213,44 @@ function makeRoomCode() {
   for (let i = 0; i < 4; i++) out += MP_CHARS[Math.floor(Math.random() * MP_CHARS.length)];
   return out;
 }
+let mpBoard = {};
+try { mpBoard = JSON.parse(localStorage.ritmMpBoard || '{}') || {} } catch (e) { mpBoard = {} }
+const mpRecent = [];
+const boardEntry = name => { const k = String(name).toLowerCase(); return mpBoard[k] || (mpBoard[k] = { name: String(name), plays: 0, wins: 0, accSum: 0, scoreSum: 0, best: {} }) };
+function logMpMatch(myName, peerName, myAcc, peerAcc, peerScore) {
+  const g = G; if (!g || g.mpLogged) return; g.mpLogged = true;
+  const me = boardEntry(myName), pe = boardEntry(peerName), tie = g.score === peerScore;
+  me.plays++; pe.plays++;
+  if (!tie) (g.score > peerScore ? me : pe).wins++;
+  me.accSum += myAcc; pe.accSum += peerAcc; me.scoreSum += g.score; pe.scoreSum += peerScore;
+  const sid = g.s.id;
+  if (!me.best[sid] || g.score > me.best[sid].score) me.best[sid] = { score: Math.round(g.score), acc: myAcc };
+  if (!pe.best[sid] || peerScore > pe.best[sid].score) pe.best[sid] = { score: Math.round(peerScore), acc: peerAcc };
+  mpRecent.unshift({ title: g.s.title, me: myName, peer: peerName, ms: Math.round(g.score), ps: Math.round(peerScore) });
+  if (mpRecent.length > 6) mpRecent.length = 6;
+  try { localStorage.ritmMpBoard = JSON.stringify(mpBoard) } catch (e) {}
+  renderMpBoard();
+}
+function renderMpBoard() {
+  const el = $('#mpBoard'); if (!el) return;
+  if (!mp.role) { el.hidden = true; return }
+  const names = [mp.myName || (mp.role === 'host' ? 'Host' : 'Guest')];
+  if (mp.peerName) names.push(mp.peerName);
+  const rows = names.map(n => mpBoard[n.toLowerCase()] || { name: n, plays: 0, wins: 0, accSum: 0, scoreSum: 0, best: {} });
+  rows.sort((a, b) => b.wins - a.wins || b.scoreSum - a.scoreSum);
+  const sid = sel && sel.id;
+  let h = '<h5>party leaderboard</h5><div class="mbRow mbHead"><span></span><span>player</span><span>record</span><span>avg acc</span><span>best here</span></div>';
+  h += rows.map((r, i) => {
+    const b = sid && r.best[sid] ? r.best[sid].score.toLocaleString() : '-';
+    return '<div class="mbRow"><b>' + (i + 1) + '</b><span>' + r.name + '</span><em>' + r.wins + 'W / ' + r.plays + '</em><em>' + (r.plays ? (r.accSum / r.plays * 100).toFixed(1) : '--') + '%</em><strong>' + b + '</strong></div>';
+  }).join('');
+  if (mpRecent.length) h += '<h5>recent matches</h5>' + mpRecent.slice(0, 4).map(m => '<div class="mbRecent"><span>' + m.title + '</span><em>' + m.me + ' ' + m.ms.toLocaleString() + ' - ' + m.ps.toLocaleString() + ' ' + m.peer + '</em></div>').join('');
+  el.innerHTML = h; el.hidden = false;
+}
 function syncMpBadge() {
+  const tb = $('#titleMp'); if (tb) tb.textContent = mp.role ? ('party ' + mp.code) : 'multiplayer';
+  const pbtn = $('#practiceBtn'); if (pbtn) pbtn.hidden = mpActive();
+  renderMpBoard();
   const badge = $('#mpBadge');
   if (!mp.role) { badge.hidden = true; return }
   badge.hidden = false;
@@ -242,7 +280,7 @@ function disconnectMp(silent = false) {
   if (mp.conn) { try { mp.conn.close() } catch (e) {} mp.conn = null }
   if (mp.peer) { try { mp.peer.destroy() } catch (e) {} mp.peer = null }
   mp.role = null; mp.code = ''; mp.peerName = ''; mp.connected = false;
-  mp.song = null; mp.peerResult = null;
+  mp.song = null; mp.peerResult = null; mp.xfer = null; mp.need = false; mp.guestBusy = false; mp.sending = null; mp.xferErr = false;
   $('#mpReady').classList.remove('on');
   $('#mpHud').hidden = true;
   if (!silent) $('#mpStatus').textContent = 'Left the party.';
@@ -348,12 +386,69 @@ function openMpReady(song, hostVi, guestVi) {
   mp.hostVi = hostVi;
   mp.guestVi = guestVi;
   mp.hostReady = false;
-  mp.guestReady = false;
+  mp.guestReady = false; mp.guestBusy = false; mp.sending = null; mp.xferErr = false;
   $('#mpModal').classList.remove('on');
   $('#mpReady').classList.add('on');
   renderMpReady();
 }
+function toU8(d) { return d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : new Uint8Array(0) }
+function mpXferUI(isHost) {
+  if (!mp.song) return;
+  const btn = $('#mpReadyBtn'), hint = $('#mpReadyHint'), start = $('#mpStartNow');
+  let busy = false;
+  if (!isHost && mp.xferErr) { busy = true; hint.textContent = 'The host could not send this song. Ask them to pick another one.' }
+  else if (!isHost && mp.need) {
+    busy = true;
+    const x = mp.xfer, pct = x && x.size ? Math.min(100, Math.floor(x.got / x.size * 100)) : 0;
+    hint.textContent = x ? 'Downloading the song from the host... ' + pct + '%' : 'Asking the host to send this song...';
+  } else if (isHost && mp.guestBusy) {
+    busy = true;
+    const sd = mp.sending, pct = sd && sd.total ? Math.min(100, Math.floor(sd.sent / sd.total * 100)) : 0;
+    hint.textContent = 'Sending the song to ' + (mp.peerName || 'your partner') + '... ' + pct + '%';
+  }
+  btn.disabled = busy; start.disabled = busy;
+}
+async function mpSendSong(id) {
+  const s = mp.song, conn = mp.conn;
+  if (!s || s.id !== id || !conn) return;
+  const fail = () => { mpSend({ type: 'mp_xfer_fail', id }); mp.guestBusy = false; mp.sending = null; renderMpReady() };
+  try {
+    const custom = videoUrls.get(s.id);
+    if (!custom && isLink(s.video)) { fail(); return }
+    const r = await fetch(custom || videoNames(s)[0]);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const blob = await r.blob(), buf = await blob.arrayBuffer();
+    const ext = String(s.video).split('.').pop().toLowerCase(), total = buf.byteLength, CH = 15000;
+    mp.sending = { id, sent: 0, total };
+    mpSend({ type: 'mp_xfer_start', id, name: s.video, mime: blob.type || MIME[ext] || 'audio/mpeg', size: total });
+    for (let off = 0, n = 0; off < total; off += CH, n++) {
+      if (mp.conn !== conn || !conn.open || mp.song !== s || !mp.sending) return;
+      while ((conn.dataChannel && conn.dataChannel.bufferedAmount > 1048576) || (conn.bufferSize || 0) > 40) await new Promise(res => setTimeout(res, 25));
+      conn.send({ type: 'mp_xfer_chunk', id, data: buf.slice(off, off + CH) });
+      if (mp.sending) mp.sending.sent = Math.min(total, off + CH);
+      if ((n & 31) === 0) mpXferUI(true);
+    }
+    mpSend({ type: 'mp_xfer_end', id });
+    mpXferUI(true);
+  } catch (error) { console.error('Could not send song to partner:', error); fail() }
+}
+async function finishMpXfer(id) {
+  const x = mp.xfer, song = mp.song;
+  if (!x || x.id !== id || !song || song.id !== id) return;
+  if (x.size && x.got !== x.size) { mp.xfer = null; mp.xferErr = true; mpXferUI(false); mpSend({ type: 'mp_xfer_fail', id }); return }
+  const ext = (x.name.split('.').pop() || '').toLowerCase();
+  const file = new File(x.parts, x.name, { type: x.mime || MIME[ext] || 'audio/mpeg' });
+  mp.xfer = null;
+  await installSong(song, file);
+  mp.need = false;
+  mpSend({ type: 'mp_have', id });
+  renderMpReady();
+}
 function renderMpReady() {
+  renderMpReadyBase();
+  mpXferUI(mp.role === 'host');
+}
+function renderMpReadyBase() {
   const s = mp.song; if (!s) return;
   const vs = variants(s);
   const isHost = mp.role === 'host';
@@ -402,13 +497,14 @@ function checkMpBothReady() {
   }
 }
 function launchMpMatch() {
-  if (!mpActive() || !mp.song) return;
+  if (!mpActive() || !mp.song || mp.guestBusy) return;
   clearTimeout(mp.startTimer);
   const payload = { type: 'mp_start', hostVi: mp.hostVi, guestVi: mp.guestVi };
   mpSend(payload);
   beginMpSong(mp.hostVi, mp.guestVi);
 }
 function beginMpSong(hostVi, guestVi) {
+  if (mode === 'title') stopTitleAudio();
   const s = mp.song; if (!s) return;
   const isHost = mp.role === 'host';
   const myVi = isHost ? hostVi : guestVi;
@@ -442,9 +538,19 @@ function handleMpMessage(msg) {
   } else if (msg.type === 'mp_song') {
     // Guest receives chosen song + assigned different variation
     const incoming = msg.song;
+    if (!incoming || typeof incoming !== 'object' || (!Array.isArray(incoming.chart) && !Array.isArray(incoming.variations))) return;
+    incoming.title = cleanText(incoming.title) || 'Song'; incoming.artist = cleanText(incoming.artist) || 'Unknown artist';
+    incoming.id = String(incoming.id || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80) || ('song-' + Date.now());
+    incoming.bpm = Math.max(1, Math.min(400, +incoming.bpm || 120));
+    incoming.color = /^#[0-9a-fA-F]{6}$/.test(incoming.color || '') ? incoming.color : '#ff4a1c';
+    incoming.video = isLink(String(incoming.video || '')) ? String(incoming.video) : (cleanText(incoming.video) || 'song.mp3');
+    if (Array.isArray(incoming.variations)) incoming.variations.forEach((v, i) => { v.name = cleanText(v.name) || ('Variation ' + (i + 1)); if (!Array.isArray(v.chart)) v.chart = [] });
     const local = S.find(x => x.id === incoming.id) || S.find(x => x.title === incoming.title && x.artist === incoming.artist);
-    const songObj = local ? Object.assign({}, incoming, { video: local.video }) : incoming;
+    const songObj = local ? Object.assign({}, incoming, { video: local.video, id: local.id }) : incoming;
+    mp.xfer = null; mp.xferErr = false; mp.need = !local && !isLink(incoming.video || '');
     openMpReady(songObj, msg.hostVi | 0, msg.guestVi | 0);
+    if (mp.need) mpSend({ type: 'mp_need', id: incoming.id });
+    else if (!local) installSong(songObj, null);
   } else if (msg.type === 'mp_var') {
     if (mp.role === 'host') mp.guestVi = msg.vi | 0;
     else mp.hostVi = msg.vi | 0;
@@ -503,6 +609,30 @@ function handleMpMessage(msg) {
     mp.peerCombo = msg.combo | 0;
     mp.peerAcc = Number.isFinite(msg.acc) ? msg.acc : 100;
     updateMpHud();
+  } else if (msg.type === 'mp_need') {
+    if (mp.role !== 'host' || !mp.song || mp.song.id !== msg.id) return;
+    mp.guestBusy = true; renderMpReady(); mpSendSong(msg.id);
+  } else if (msg.type === 'mp_have') {
+    mp.guestBusy = false; mp.sending = null; renderMpReady();
+  } else if (msg.type === 'mp_xfer_start') {
+    if (mp.role !== 'guest' || !mp.need || !mp.song || mp.song.id !== msg.id) return;
+    mp.xfer = { id: msg.id, name: cleanText(msg.name) || 'song', mime: String(msg.mime || '').slice(0, 60), size: +msg.size || 0, parts: [], got: 0, n: 0 };
+    mpXferUI(false);
+  } else if (msg.type === 'mp_xfer_chunk') {
+    const x = mp.xfer; if (!x || x.id !== msg.id) return;
+    const u8 = toU8(msg.data); x.parts.push(u8); x.got += u8.length;
+    if ((++x.n & 15) === 0) mpXferUI(false);
+  } else if (msg.type === 'mp_xfer_end') {
+    finishMpXfer(msg.id);
+  } else if (msg.type === 'mp_xfer_fail') {
+    if (mp.role === 'guest') { mp.xfer = null; mp.xferErr = true; mpXferUI(false) }
+    else { mp.guestBusy = false; mp.sending = null; renderMpReady() }
+  } else if (msg.type === 'mp_pause') {
+    if (mode === 'game' && G && G.other && G.other.remote) togglePause(false, 'pause');
+  } else if (msg.type === 'mp_resume') {
+    if (mode === 'game' && G && G.other && G.other.remote) togglePause(false, 'resume');
+  } else if (msg.type === 'mp_quit') {
+    if (mode === 'game' && G && G.other && G.other.remote) { $('#ttl').textContent = G.s.title + ' - PARTNER LEFT THE SONG'; togglePause(false, 'resume') }
   } else if (msg.type === 'mp_finish') {
     mp.peerResult = msg;
     if (mode === 'game' && G && G.state === 'end') renderMpResultsBanner();
@@ -524,6 +654,7 @@ function renderMpResultsBanner() {
   const peerScore = +pr.score || 0;
   const peerMisses = pr.m | 0;
   const outcome = G.score > peerScore ? 'VICTORY' : G.score < peerScore ? 'RUNNER-UP' : 'TIE';
+  logMpMatch(myName, peerName, myAcc, peerAcc, peerScore);
   const accWinner = Math.abs(myAcc - peerAcc) < 1e-6
     ? `Tie (${(myAcc * 100).toFixed(2)}%)`
     : myAcc > peerAcc
@@ -567,7 +698,7 @@ $('#copyMpCode').onclick = async () => {
     $('#mpStatus').textContent = `Room code: ${mp.code}`;
   }
 };
-$('#mpBrowseBtn').onclick = closeMpModal;
+$('#mpBrowseBtn').onclick = () => { closeMpModal(); if (mode === 'title') enterMainMenu() };
 $('#leaveMp').onclick = () => disconnectMp(false);
 $('#mpReadyBtn').onclick = () => {
   if (!mpActive()) return;
@@ -619,7 +750,7 @@ function uiSound(type) {
   } else play();
 }
 function soundCue(type, rank = 'A') {
-  if (type === 'hit' && !cfg.hitSfx) return;
+  if (type === 'hit' && !(cfg.hitSfx || (G && G.practice && G.practice.hit))) return;
   if (type === 'miss' && !cfg.missSfx) return;
   if (type === 'milestone' && !cfg.comboFx) return;
   if (type === 'finish' && (rank === 'S' || rank === 'A')) {
@@ -687,7 +818,7 @@ function stopVictoryAudio() {
 /* ---------- audio / spectrum (real analyser on a server, synthetic on file://) ---------- */
 function startTitleAudio() {
   if (mode !== 'title' || !titleAudio.paused) return;
-  titleAudio.volume = Math.max(0, Math.min(1, cfg.vol * .55));
+  titleAudio.volume = Math.max(0, Math.min(1, cfg.vol * .62));
   const playback = titleAudio.play();
   if (playback) playback.then(() => {
     $('#titleSoundStatus').textContent = 'drum track live · ui reactive';
@@ -703,7 +834,7 @@ function startTitleAudio() {
 function stopTitleAudio() {
   titleAudio.pause();
   try { titleAudio.currentTime = 0 } catch (error) { console.error('Could not reset title music:', error) }
-  titleAudio.volume = Math.max(0, Math.min(1, cfg.vol * .55));
+  titleAudio.volume = Math.max(0, Math.min(1, cfg.vol * .62));
 }
 function initAudio() {
   mediaUnlocked = true;
@@ -767,6 +898,17 @@ function enterMainMenu() {
   });
 }
 $('#enterGame').onclick = enterMainMenu;
+$('#titleSettings').onclick = () => $('#openSet').onclick();
+$('#titleMp').onclick = openMpModal;
+function backToTitle() {
+  if (mode !== 'home') return;
+  mode = 'transition'; clearTimeout(pt);
+  wipe(() => {
+    vid.pause(); vid.loop = false; hideHomeBg(); $('#practicePanel').hidden = true;
+    mode = 'title'; B.className = 'title'; show('title'); syncMpBadge(); startTitleAudio();
+  });
+}
+$('#backTitle').onclick = backToTitle;
 $('#startCalibration').onclick = () => startCalibration(true);
 
 /* ---------- home ---------- */
@@ -782,14 +924,15 @@ function pick(i) {
   $('#list').children[si].scrollIntoView({ block: 'center', behavior: 'smooth' });
   const b = best[bestKey(sel, varIdx(sel))];
   const em = extractedMedia.get(sel.id);
-  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} bpm</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">play <span>▸</span></button><button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
+  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM — ${variationNoteCount(sel)} notes</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">play <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
   $('#play').onclick = play;
+  const prBtn = $('#practiceBtn'); if (prBtn) prBtn.onclick = playPractice;
   $('#shufflePick').onclick = shufflePlay;
   $('#info').querySelectorAll('.var:not(#shufflePick)').forEach(btn => btn.onclick = () => {
     const n = btn.dataset.v; cfg.vars[sel.id] = +n; save(); syncVtag(); pick(si);
     const again = $(`#info .var[data-v="${n}"]`); if (again) again.focus();
   });
-  clearTimeout(pt); pt = setTimeout(preview, 260);
+  renderMpBoard(); clearTimeout(pt); pt = setTimeout(preview, 260);
 }
 function preview() {
   if (mode !== 'home') return;
@@ -842,7 +985,8 @@ function play() {
   // Start media in the user's tap gesture so mobile browsers allow audible playback after the count-in.
   setVideo(sel); if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
   vid.muted = true; vid.volume = cfg.vol; vid.play().catch(error => console.error('Could not start song video:', error));
-  mode = 'wait'; wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel) })
+  const prac = practiceNext ? newPractice() : null;
+  mode = 'wait'; wipe(() => { mode = 'game'; B.className = 'game'; show('game'); setup(sel, varIdx(sel), null, prac) })
 }
 function shufflePlay() {
   if (mode !== 'home') return;
@@ -863,7 +1007,7 @@ function shufflePlay() {
   syncVtag();
   play();
 }
-$('#shuffleSong').onclick = shufflePlay;
+
 function cleanupGame(g) {
   clearInterval(fadeTimer); fadeTimer = null;
   touchPointers.clear(); keyboardLanesDown.clear(); midiLanesDown.clear();
@@ -873,7 +1017,7 @@ function cleanupGame(g) {
   if (g.cleanupStart) g.cleanupStart();
   if (g.timers) { g.timers.forEach(clearTimeout); g.timers.length = 0 }
 }
-function home() { stopVictoryAudio(); cleanupGame(G); G = null; vid.classList.remove('audioOnly'); bgEl.style.transform = ''; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); preview() }
+function home() { stopVictoryAudio(); cleanupGame(G); G = null; $('#practicePanel').hidden = true; vid.defaultPlaybackRate = 1; vid.playbackRate = 1; vid.classList.remove('audioOnly'); bgEl.style.transform = ''; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); preview() }
 
 /* ---------- chart recorder ---------- */
 // ---------- chart import: .fnfc, FNF .json (classic / Psych / v-slice), osu!mania .osu / .osz ----------
@@ -943,14 +1087,22 @@ function osuMap(text) {
 async function osuResult(maps, base, zip, names) {
   const first = maps[0], used = new Set();
   const list = maps.map((m, i) => { let name = cleanText(m.version) || (i ? `Variation ${i + 1}` : 'Main'); while (used.has(name)) name += '+'; used.add(name); return { name, notes: m.notes } });
-  let audio = null;
+  let audio = null, mp3Audio = null, mp4Audio = null;
   if (zip) {
     const want = (first.audio || '').trim().toLowerCase();
-    const key = names.find(n => !n.endsWith('/') && n.toLowerCase().split('/').pop() === want)
-      || names.find(n => /\.(mp3|ogg|wav|m4a|mp4|webm)$/i.test(n));
-    if (key) audio = new File([await zip[key]()], key.split('/').pop(), { type: MIME[key.split('.').pop().toLowerCase()] || 'audio/mpeg' });
+    const audioKey = names.find(n => !n.endsWith('/') && n.toLowerCase().split('/').pop() === want);
+    const mp3Key = audioKey && /\.mp3$/i.test(audioKey) ? audioKey : names.find(n => /\.mp3$/i.test(n));
+    const mp4Key = names.find(n => /\.mp4$/i.test(n));
+    const toFile = async key => new File([await zip[key]()], key.split('/').pop(), { type: MIME[key.split('.').pop().toLowerCase()] || 'audio/mpeg' });
+    if (mp3Key) mp3Audio = await toFile(mp3Key);
+    if (mp4Key) mp4Audio = await toFile(mp4Key);
+    audio = mp4Audio || (audioKey ? (audioKey === mp3Key ? mp3Audio : await toFile(audioKey)) : mp3Audio);
+    if (!audio) {
+      const key = names.find(n => /\.(mp3|ogg|wav|m4a|mp4|webm)$/i.test(n));
+      if (key) audio = await toFile(key);
+    }
   }
-  return { title: first.title || base, artist: first.artist || '', bpm: first.bpm, sets: { default: list }, audio };
+  return { title: first.title || base, artist: first.artist || '', bpm: first.bpm, sets: { default: list }, audio, mp3Audio, mp4Audio };
 }
 async function parseChartFile(file) {
   const ext = file.name.split('.').pop().toLowerCase(), base = file.name.replace(/\.[^.]+$/, '');
@@ -1011,6 +1163,85 @@ function showImpInfo() {
   $('#impInfo').textContent = 'Variations: ' + set.map(v => `${v.name} (${v.notes.length} notes)`).join(', ');
 }
 const extractedMedia = new Map();
+let practiceNext = false;
+/* ---------- saved songs (IndexedDB) ---------- */
+const songDbP = new Promise(res => {
+  try {
+    const rq = indexedDB.open('ritmSongs', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('songs', { keyPath: 'id' });
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => res(null);
+  } catch (e) { res(null) }
+});
+async function songTx(kind, fn) {
+  const db = await songDbP; if (!db) throw new Error('IndexedDB unavailable');
+  return new Promise((res, rej) => {
+    const tx = db.transaction('songs', kind); let req;
+    try { req = fn(tx.objectStore('songs')) } catch (e) { rej(e); return }
+    tx.oncomplete = () => res(req && req.result);
+    tx.onerror = tx.onabort = () => rej(tx.error);
+  });
+}
+async function persistSong(song, file) {
+  song.local = true;
+  const rec = { id: song.id, song: JSON.parse(JSON.stringify(song)), blob: file || null, mediaName: file && file.name ? file.name : '', savedAt: Date.now() };
+  try {
+    await songTx('readwrite', st => st.put(rec));
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    return true;
+  } catch (error) { console.error('Could not save song to IndexedDB:', error); return false }
+}
+function refreshCrate() {
+  const keep = sel; renderList();
+  if (keep && mode === 'home') { const i = view.indexOf(keep); if (i > 0) pick(i) }
+}
+async function loadSavedSongs() {
+  try {
+    const rows = await songTx('readonly', st => st.getAll());
+    let added = 0;
+    for (const row of rows || []) {
+      if (!row || !row.song || !row.id || S.some(x => x.id === row.id)) continue;
+      const song = row.song; song.local = true;
+      if (row.blob) videoUrls.set(song.id, URL.createObjectURL(row.blob));
+      S.push(song); added++;
+    }
+    if (added) refreshCrate();
+  } catch (error) { console.error('Could not load saved songs:', error) }
+}
+async function installSong(song, file) {
+  if (!S.some(x => x.id === song.id)) {
+    if (file) videoUrls.set(song.id, URL.createObjectURL(file));
+    S.push(song);
+  }
+  await persistSong(song, file);
+  refreshCrate();
+}
+async function removeSong(id) {
+  const i = S.findIndex(x => x.id === id && x.local); if (i < 0) return;
+  const url = videoUrls.get(id);
+  if (url && url.startsWith('blob:')) { if (activeBlobUrl === url) activeBlobUrl = null; URL.revokeObjectURL(url) }
+  videoUrls.delete(id); extractedMedia.delete(id); S.splice(i, 1);
+  try { await songTx('readwrite', st => st.delete(id)) } catch (error) { console.error('Could not delete saved song:', error) }
+  refreshCrate(); renderLibrary();
+}
+function renderLibrary() {
+  const el = $('#libList'); if (!el) return;
+  const mine = S.filter(s => s.local);
+  el.innerHTML = mine.length
+    ? mine.map(s => '<div class="libRow" data-id="' + s.id + '"><div><strong>' + s.title + '</strong><small>' + s.artist + ' \u00b7 ' + s.bpm + ' BPM' + (variants(s).length > 1 ? ' \u00b7 ' + variants(s).length + ' variations' : '') + '</small></div><div class="libBtns"><button type="button" class="var" data-act="show">show</button><button type="button" class="var" data-act="del">remove</button></div></div>').join('')
+    : '<p class="recordHint">Nothing saved yet. Imported, recorded and party-received songs appear here and stay on this device.</p>';
+}
+function openLibrary() { renderLibrary(); $('#libraryModal').classList.add('on') }
+function closeLibrary() { $('#libraryModal').classList.remove('on') }
+$('#closeLibrary').onclick = closeLibrary;
+$('#libList').onclick = e => {
+  const b = e.target.closest('[data-act]'), row = e.target.closest('.libRow'); if (!b || !row) return;
+  const id = row.dataset.id;
+  if (b.dataset.act === 'del') { removeSong(id); return }
+  const song = S.find(x => x.id === id); if (!song) return;
+  closeLibrary(); $('#q').value = ''; renderList();
+  const i = view.indexOf(song); if (i >= 0) pick(i);
+};
 function revokeUnusedImportAudio() {
   if (importData && importData.audioUrl && !importData.audioUrlUsed) {
     URL.revokeObjectURL(importData.audioUrl);
@@ -1021,11 +1252,11 @@ function openImporter() {
   revokeUnusedImportAudio();
   mode = 'recordSetup'; recording = null; importData = null; vid.pause();
   $('#impFile').value = ''; $('#impMedia').value = ''; $('#impLink').value = ''; $('#impError').textContent = '';
-  $('#impFields').hidden = true; $('#impEmbeddedBox').hidden = true; $('#impMediaWrap').hidden = false; $('#impMediaNote').textContent = '';
+  $('#impFields').hidden = true; $('#impEmbeddedBox').hidden = true; $('#impMediaWrap').hidden = false; $('#impMediaNote').textContent = ''; $('#impUseMp3').hidden = true;
   $('#recordSetup').hidden = true; $('#recordStage').hidden = true; $('#recordChoice').hidden = true; $('#recordExport').hidden = true; $('#importSetup').hidden = false;
   show('recorder');
 }
-$('#importSong').onclick = openImporter;
+
 $('#cancelImport').onclick = () => closeRecorder();
 $('#impDiff').onchange = showImpInfo;
 $('#impToggleCustomMedia').onclick = () => {
@@ -1033,9 +1264,22 @@ $('#impToggleCustomMedia').onclick = () => {
   wrap.hidden = !wrap.hidden;
   $('#impToggleCustomMedia').textContent = wrap.hidden ? 'replace music (optional)' : 'hide upload options';
 };
+$('#impUseMp3').onclick = () => {
+  const d = importData;
+  if (!d || !d.mp3Audio || !d.mp4Audio) return;
+  if (d.audioUrl && !d.audioUrlUsed) URL.revokeObjectURL(d.audioUrl);
+  d.audio = d.audio === d.mp4Audio ? d.mp3Audio : d.mp4Audio;
+  d.audioUrl = URL.createObjectURL(d.audio);
+  d.audioUrlUsed = false;
+  $('#impEmbeddedName').textContent = d.audio.name;
+  const dl = $('#impDownloadAudio');
+  dl.href = d.audioUrl; dl.download = d.audio.name; dl.textContent = `download ${d.audio.name}`;
+  $('#impMediaNote').textContent = `(optional — using embedded ${d.audio.name})`;
+  $('#impUseMp3').textContent = d.audio === d.mp4Audio ? 'use MP3 instead' : 'use MP4 instead';
+};
 $('#impFile').onchange = async () => {
   revokeUnusedImportAudio();
-  const file = $('#impFile').files[0]; importData = null; $('#impFields').hidden = true; $('#impEmbeddedBox').hidden = true; $('#impMediaWrap').hidden = false; $('#impError').textContent = '';
+  const file = $('#impFile').files[0]; importData = null; $('#impFields').hidden = true; $('#impEmbeddedBox').hidden = true; $('#impMediaWrap').hidden = false; $('#impError').textContent = ''; $('#impUseMp3').hidden = true;
   if (!file) return;
   try {
     const d = importData = await parseChartFile(file), names = Object.keys(d.sets);
@@ -1047,6 +1291,8 @@ $('#impFile').onchange = async () => {
       $('#impEmbeddedName').textContent = d.audio.name;
       const dl = $('#impDownloadAudio');
       dl.href = d.audioUrl; dl.download = d.audio.name; dl.textContent = `download ${d.audio.name}`;
+      $('#impUseMp3').hidden = !(d.mp3Audio && d.mp4Audio);
+      $('#impUseMp3').textContent = d.audio === d.mp4Audio ? 'use MP3 instead' : 'use MP4 instead';
       $('#impEmbeddedBox').hidden = false;
       $('#impMediaWrap').hidden = true;
       $('#impToggleCustomMedia').textContent = 'replace music (optional)';
@@ -1086,6 +1332,7 @@ $('#runImport').onclick = () => {
   const song = { id, title, artist, bpm, offset: 0, difficulty: rateChart(variations[0].chart, bpm), preview: 0, video: hasLink ? link : media.name, color: C[S.length % 4] };
   if (variations.length > 1) song.variations = variations; else song.chart = variations[0].chart;
   if (url) videoUrls.set(id, url);
+  persistSong(song, media || null);
   if (usingEmbedded && url) extractedMedia.set(id, { url, name: media.name });
   S.push(song); $('#q').value = ''; renderList();
   recording = { song, url };
@@ -1102,7 +1349,13 @@ function openRecorder() {
   $('#recordSetup').hidden = false; $('#recordStage').hidden = true; $('#recordExport').hidden = true; $('#recordChoice').hidden = true; $('#importSetup').hidden = true; $('#songLink').value = '';
   show('recorder');
 }
-$('#createSong').onclick = openRecorder;
+function openCreateChoice() { $('#createChoice').classList.add('on') }
+function closeCreateChoice() { $('#createChoice').classList.remove('on') }
+$('#createSong').onclick = openCreateChoice;
+$('#closeCreateChoice').onclick = closeCreateChoice;
+$('#chooseImport').onclick = () => { closeCreateChoice(); openImporter() };
+$('#chooseRecord').onclick = () => { closeCreateChoice(); openRecorder() };
+$('#chooseBrowse').onclick = () => { closeCreateChoice(); openLibrary() };
 $('#startRecord').onclick = () => {
   const file = $('#songVideo').files[0], bpm = Number($('#songBpm').value);
   const title = $('#songTitle').value.trim(), artist = $('#songArtist').value.trim();
@@ -1221,7 +1474,7 @@ function wrapRecording() {
   const id = `${r.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'song'}-${Date.now()}`;
   r.song = { id, title: r.title, artist: r.artist, bpm: r.bpm, offset: 0, difficulty: 3, preview: 0, video: r.link || r.file.name, color: '#ff4a1c', chart: r.variations[0].chart };
   if (r.variations.length > 1) r.song.variations = r.variations;
-  videoUrls.set(id, r.url); S.push(r.song); $('#q').value = ''; renderList(); $('#mediaDl').hidden = true;
+  videoUrls.set(id, r.url); persistSong(r.song, r.file); S.push(r.song); $('#q').value = ''; renderList(); $('#mediaDl').hidden = true;
   const songCode = `(window.RITM = window.RITM || { songs: [] }).songs.push({\n` +
     `  id: ${JSON.stringify(r.song.id)}, title: ${JSON.stringify(r.song.title)}, artist: ${JSON.stringify(r.song.artist)},\n` +
     `  bpm: ${r.song.bpm}, offset: 0, difficulty: ${r.song.difficulty}, preview: 0,\n` +
@@ -1313,7 +1566,8 @@ function syncSkipBtn() {
 }
 
 /* ---------- game setup ---------- */
-function setup(s, vi = varIdx(s), mpSetup = null) {
+function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
+  vid.defaultPlaybackRate = 1; vid.playbackRate = 1;
   stopVictoryAudio();
   cleanupGame(G);
   updateViewportMetrics();
@@ -1360,6 +1614,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
   };
   updateMpHud();
   g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
+  g.practice = mpSetup ? null : prac; g.auto = false; g.rate = 1; g.scrollMul = 1; $('#practicePanel').hidden = !g.practice; if (g.practice) initPractice(g);
   g.gaps = buildHideGaps(g); g.gi = 0; g.hudOff = false; $game.classList.remove('hudOff');
   P.length = 0; vid.loop = false;
   const syncAudioOnlyClass = () => {
@@ -1401,7 +1656,7 @@ function setup(s, vi = varIdx(s), mpSetup = null) {
 /* ---------- judgement ---------- */
 const $cv = $('#cv'), $disc = $('#disc'), $prog = $('#prog'), $sc = $('#sc'), $ac = $('#ac'), $jd = $('#jd'), $cb = $('#cb'), $cbMile = $('#cbMile');
 const $game = $('#game'), $pause = $('#pause'), $bgCustomModal = $('#bgCustomModal'), $noteCustomModal = $('#noteCustomModal'), $settings = $('#settings'), $mpModal = $('#mpModal'), $mpReady = $('#mpReady');
-const cvCtx = $cv.getContext('2d', { alpha: true }), discCtx = $disc.getContext('2d');
+const cvCtx = $cv.getContext('2d', { alpha: true, desynchronized: true }), discCtx = $disc.getContext('2d');
 let pvCtx = null;
 let viewW = innerWidth, viewH = innerHeight, viewDpr = Math.min(devicePixelRatio || 1, isCoarse ? 1.5 : 2), gameRectLeft = 0;
 function updateViewportMetrics() {
@@ -1541,6 +1796,7 @@ function miss(n, y, reason = '') {
   judge('MISS', '#ff4a1c', '#ff4a1c', reason); bumpCombo();
 }
 function press(l, evTime = 0) {
+  if (G && G.auto) return;
   if (G.state !== 'play') return;
   G.pr[l] = 1;
   pulseNoteViz(l, .38);
@@ -2219,8 +2475,9 @@ function drawGame(now) {
   }
   if (G.state === 'play') {
     if (G.vok && !vid.paused) G.t = gameplayMediaClockMs(G, now);
-    else if (G.frameNow) G.t += Math.max(0, now - G.frameNow);
+    else if (G.frameNow) G.t += Math.max(0, now - G.frameNow) * (G.rate || 1);
     G.frameNow = now;
+    if (G.practice) practiceLoop();
     if (G.t > G.end + 2500) finish();
     for (let l = 0; l < 4; l++) if (G.holds[l]) {
       pulseNoteViz(l, .52);
@@ -2228,11 +2485,13 @@ function drawGame(now) {
     }
   }
   updateBg(s);
+  if (G.practice) practiceUI(now);
   if (G.state !== 'pause') G.intro = Math.min(1, G.intro + s / .9);
-  const e = ease(G.intro), tj = G.t - audioOffsetMs(), N = G.notes.length, bd = 60000 / G.s.bpm, approach = APP / cfg.speed, pul = Math.pow(1 - (((tj / bd) % 1) + 1) % 1, 3);
+  const e = ease(G.intro), tj = G.t - audioOffsetMs(), N = G.notes.length, bd = 60000 / G.s.bpm, approach = APP / (cfg.speed * (G.scrollMul || 1)), pul = Math.pow(1 - (((tj / bd) % 1) + 1) % 1, 3);
   pulseV = Math.max(0, pulseV - s * 3.5);
   drawGameVisualizer(c, w, h, s);
   if (G.state === 'play') {
+    if (G.auto) for (let i = G.ni; i < N; i++) { const n = G.notes[i]; if (n.t > tj) break; if (!n.st) { G.pr[n.l] = 1; hit(n, 0) } }
     while (G.ni < N && G.notes[G.ni].t < tj - OKW) { const n = G.notes[G.ni++]; if (!n.st) miss(n, L.ry) }
     if (G.other) {
       const o = G.other;
@@ -2369,7 +2628,7 @@ function drawGame(now) {
 
 /* ---------- finish / results ---------- */
 function finish() {
-  if (G.state === 'end') return; const g = G; g.state = 'end'; g.notes.forEach(n => { if (!n.st) { n.st = -1; g.m++ } });
+  if (G.state === 'end') return; const g = G; g.state = 'end'; $('#practicePanel').hidden = true; g.notes.forEach(n => { if (!n.st) { n.st = -1; g.m++ } });
   if (g.other && g.other.remote) {
     const tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1;
     const rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
@@ -2675,7 +2934,7 @@ function results() {
   const g = G, tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1, rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
   const rc = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' }[rank];
   const rankTitle = { S: 'FLAWLESS GROOVE', A: 'ELECTRIC RUN', B: 'IN THE POCKET', C: 'WARMING UP', D: 'ROUGH TAKE' }[rank];
-  const pb = best[bestKey(g.s, g.vi)], nb = !pb || g.score > pb.score;
+  const pb = best[bestKey(g.s, g.vi)], nb = !g.practice && (!pb || g.score > pb.score);
   if (nb) { best[bestKey(g.s, g.vi)] = { score: g.score, rank }; save() }
   const bins = Array(11).fill(0); g.errs.forEach(e => bins[Math.max(0, Math.min(10, Math.round(e / OKW * 5) + 5))]++); const mx = Math.max(1, ...bins);
   const avgErr = g.errs.length ? Math.round(g.errs.reduce((a, b) => a + b, 0) / g.errs.length) : 0;
@@ -2705,31 +2964,35 @@ function results() {
   <div class="btns">${isMp ? '' : '<button id="rt">retry</button>'}<button id="bk">crate</button></div></div></div>`;
   if (isMp) renderMpResultsBanner();
   $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; let t0 = 0; const tick = now => { if (!b.isConnected) return; if (!t0) { if (!document.querySelector('#results .rwrap.revealed')) { requestAnimationFrame(tick); return } t0 = now + 280 } const q = Math.max(0, Math.min(1, (now - t0) / 950)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
-  if ($('#rt')) $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi) });
+  if ($('#rt')) $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi, null, g.practice) });
   $('#bk').onclick = () => { stopVictoryAudio(); wipe(() => { $('#results').classList.remove('on'); home() }) };
   victorySequence(g, rank, rc);
   show('game', 'results'); pulseV = 1; shake = 10;
 }
 
 /* ---------- pause ---------- */
-function togglePause(fromButton = false) {
+function togglePause(fromButton = false, remote = '') {
   if (!G) return;
   const g = G, isMp = !!(g.other && g.other.remote);
+  if (remote === 'pause' && !(g.resuming || g.state === 'play')) return;
+  if (remote === 'resume' && !$('#pause').classList.contains('on')) return;
+  const notify = t => { if (isMp && !remote) mpSend({ type: t }) };
+  const setNote = () => { $('#pauseNote').textContent = remote === 'pause' ? (mp.peerName || 'Partner') + ' paused - the whole party is paused' : (isMp ? 'You paused - the whole party is paused' : ''); $('#restart').hidden = isMp };
   if (g.resuming) {
     clearTimeout(g.resumeTimer);
     g.resumeTimer = null;
     g.resuming = false;
     g.state = 'pause';
-    if (!isMp) { vid.pause(); resetVideoClock(g) }
+    vid.pause(); resetVideoClock(g); notify('mp_pause'); setNote();
     $('#count').textContent = ''; $('#count').className = '';
     $('#pause').classList.add('on');
   } else if (g.state === 'play') {
-    if (!isMp) { g.state = 'pause'; vid.pause(); resetVideoClock(g) }
+    g.state = 'pause'; vid.pause(); resetVideoClock(g); notify('mp_pause'); setNote();
     $('#pause').classList.add('on'); uiSound('confirm');
   } else if ($('#pause').classList.contains('on')) {
     if (!fromButton) uiSound('back');
     $('#pause').classList.remove('on');
-    if (isMp) return;
+    notify('mp_resume');
     g.resuming = true;
     const sequence = ['3', '2', '1', 'GO'], el = $('#count');
     let i = 0;
@@ -2760,7 +3023,99 @@ function togglePause(fromButton = false) {
     step();
   }
 }
-$('#resume').onclick = () => togglePause(true); $('#quit').onclick = () => wipe(() => { $('#pause').classList.remove('on'); home() });
+$('#resume').onclick = () => togglePause(true);
+$('#restart').onclick = () => {
+  const g = G; if (!g || g.restarting || (g.other && g.other.remote)) return;
+  g.restarting = true;
+  wipe(() => { show('game'); setup(g.s, g.vi, null, g.practice) });
+};
+$('#quit').onclick = () => {
+  if (G && G.other && G.other.remote) mpSend({ type: 'mp_quit' });
+  wipe(() => { $('#pause').classList.remove('on'); home() });
+};
+
+/* ---------- practice mode ---------- */
+function playPractice() {
+  if (mode !== 'home' || !sel) return;
+  if (mpActive()) { openMpModal(); $('#mpStatus').textContent = 'Practice is not available during a party.'; return }
+  practiceNext = true;
+  try { play() } finally { practiceNext = false }
+}
+function newPractice() { return { rate: 1, auto: false, hit: false, scroll: 1, a: null, b: null, loopOn: false, uiAt: 0, drag: false, open: !isCoarse } }
+const fmtT = ms => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + pad(t % 60) };
+function applyPracticeRate(g) {
+  const p = g.practice; if (!p) return;
+  g.rate = p.rate; g.auto = p.auto; g.scrollMul = p.scroll;
+  vid.defaultPlaybackRate = p.rate; vid.playbackRate = p.rate;
+  try { vid.preservesPitch = true; vid.mozPreservesPitch = true; vid.webkitPreservesPitch = true } catch (e) {}
+}
+function initPractice(g) {
+  const p = g.practice;
+  p.uiAt = 0; p.drag = false; g.skipped = true; skipBtn().hidden = true;
+  applyPracticeRate(g);
+  $('#prBody').hidden = !p.open;
+  syncPracticeUI();
+}
+function syncPracticeUI() {
+  const g = G; if (!g || !g.practice) return; const p = g.practice;
+  $('#prRate').value = p.rate; $('#prRateV').textContent = p.rate.toFixed(2) + 'x';
+  $('#prScroll').value = p.scroll; $('#prScrollV').textContent = p.scroll.toFixed(2) + 'x';
+  $('#prAuto').textContent = 'autoplay: ' + (p.auto ? 'on' : 'off'); $('#prAuto').classList.toggle('on', p.auto);
+  $('#prHit').textContent = 'hit sfx: ' + (p.hit ? 'on' : 'off'); $('#prHit').classList.toggle('on', p.hit);
+  $('#prA').textContent = p.a === null ? 'set A' : 'A ' + fmtT(p.a);
+  $('#prB').textContent = p.b === null ? 'set B' : 'B ' + fmtT(p.b);
+  $('#prLoop').textContent = p.loopOn ? 'loop: on' : 'loop: off'; $('#prLoop').classList.toggle('on', p.loopOn);
+}
+function practiceUI(now) {
+  const p = G.practice; if (now - p.uiAt < 120) return; p.uiAt = now;
+  if (!p.drag) $('#prSeek').value = G.end > 0 && isFinite(G.end) ? Math.round(Math.min(1, G.t / G.end) * 1000) : 0;
+  $('#prPos').textContent = fmtT(G.t) + ' / ' + fmtT(G.end);
+  const lab = $('#pause').classList.contains('on') ? 'resume' : 'pause';
+  if ($('#prPause').textContent !== lab) $('#prPause').textContent = lab;
+}
+function practiceLoop() {
+  const p = G.practice;
+  if (p.loopOn && p.a !== null && p.b !== null && G.t >= p.b) practiceSeek(p.a);
+}
+function practiceSeek(ms) {
+  const g = G; if (!g || !g.practice || (g.state !== 'play' && g.state !== 'pause')) return;
+  ms = Math.max(0, Math.min(Math.max(0, g.end - 400), ms));
+  g.t = ms; g.frameNow = performance.now(); resetVideoClock(g);
+  if (g.vok) { try { vid.currentTime = (ms + audioOutputDelay(ctxA || sfxCtx)) / 1000 } catch (e) {} }
+  const tj = ms - audioOffsetMs();
+  const reset = (arr, lim) => { let first = arr.length; for (let i = 0; i < arr.length; i++) { const n = arr[i]; if (n.t < lim) n.st = 2; else { n.st = 0; if (first === arr.length) first = i } } return first };
+  g.ni = reset(g.notes, tj - OKW);
+  if (g.other && !g.other.remote) { g.other.ni = reset(g.other.notes, tj); g.other.holds = [null, null, null, null]; g.other.fading.length = 0 }
+  g.holds = [null, null, null, null]; g.fading.length = 0; g.hd = [0, 0, 0, 0];
+  g.p = g.o = g.m = 0; g.combo = 0; g.max = 0; g.score = 0; g.ds = 0; g.errs = []; g.red = 0; g.gi = 0;
+  $sc.textContent = '0'; g.lastSc = '0';
+  bumpCombo(); clearMilestoneUI();
+}
+const prOn = () => G && G.practice;
+$('#practicePanel').addEventListener('click', e => { const b = e.target.closest('button'); if (b) b.blur() });
+$('#practicePanel').addEventListener('change', e => { if (e.target && e.target.blur) e.target.blur() });
+$('#prToggle').onclick = () => { const p = prOn(); if (!p) return; p.open = !p.open; $('#prBody').hidden = !p.open };
+$('#prRate').oninput = e => { const p = prOn(); if (!p) return; p.rate = Math.max(.25, Math.min(2, +e.target.value || 1)); applyPracticeRate(G); syncPracticeUI() };
+$('#prScroll').oninput = e => { const p = prOn(); if (!p) return; p.scroll = Math.max(.5, Math.min(2, +e.target.value || 1)); applyPracticeRate(G); syncPracticeUI() };
+$('#prSeek').oninput = e => { const p = prOn(); if (!p) return; p.drag = true; $('#prPos').textContent = fmtT(+e.target.value / 1000 * G.end) + ' / ' + fmtT(G.end) };
+$('#prSeek').onchange = e => { const p = prOn(); if (!p) return; p.drag = false; practiceSeek(+e.target.value / 1000 * G.end) };
+$('#prBack').onclick = () => { if (prOn()) practiceSeek(G.t - 5000) };
+$('#prFwd').onclick = () => { if (prOn()) practiceSeek(G.t + 5000) };
+$('#prPause').onclick = () => { if (!prOn()) return; togglePause(true); practiceUI(1e9) };
+$('#prA').onclick = () => { const p = prOn(); if (!p) return; p.a = G.t; if (p.b !== null && p.b <= p.a) { p.b = null; p.loopOn = false } syncPracticeUI() };
+$('#prB').onclick = () => { const p = prOn(); if (!p) return; if (p.a === null) p.a = 0; if (G.t > p.a + 500) { p.b = G.t; p.loopOn = true } syncPracticeUI() };
+$('#prLoop').onclick = () => { const p = prOn(); if (!p) return; if (p.a !== null && p.b !== null) p.loopOn = !p.loopOn; syncPracticeUI() };
+$('#prClr').onclick = () => { const p = prOn(); if (!p) return; p.a = null; p.b = null; p.loopOn = false; syncPracticeUI() };
+$('#prAuto').onclick = () => { const p = prOn(); if (!p) return; p.auto = !p.auto; G.auto = p.auto; if (p.auto) G.hd = [0, 0, 0, 0]; syncPracticeUI() };
+$('#prHit').onclick = () => { const p = prOn(); if (!p) return; p.hit = !p.hit; syncPracticeUI() };
+$('#prRestart').onclick = () => $('#restart').onclick();
+addEventListener('keydown', e => {
+  if (mode !== 'game' || !G || !G.practice || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key; if (keyToLane.has(k.toLowerCase())) return;
+  if (k === '[') practiceSeek(G.t - 5000);
+  else if (k === ']') practiceSeek(G.t + 5000);
+  else if (k === '-' || k === '=') { const p = G.practice; p.rate = Math.max(.25, Math.min(2, Math.round((p.rate + (k === '=' ? .05 : -.05)) * 100) / 100)); applyPracticeRate(G); syncPracticeUI() }
+});
 
 /* ---------- full-screen pointer lanes ---------- */
 const touchPointers = new Map(), keyboardLanesDown = new Set(), midiLanesDown = new Set();
@@ -2770,6 +3125,7 @@ function hasTouchLane(lane) {
   return false;
 }
 function syncLaneHeld(lane, evTime = 0) {
+  if (G && G.auto) return;
   if (lane < 0) return;
   if (!G) return;
   const down = keyboardLanesDown.has(lane) || midiLanesDown.has(lane) || hasTouchLane(lane), wasDown = G.hd[lane] > 0;
@@ -2801,14 +3157,17 @@ $game.addEventListener('pointerdown', e => {
 $game.addEventListener('pointermove', e => {
   if (mode !== 'game' || !G || G.state !== 'play' || !touchPointers.has(e.pointerId)) return;
   e.preventDefault();
-  const from = touchPointers.get(e.pointerId), to = pointerLane(e);
-  if (from === to) return;
-  if (to < 0) { touchPointers.set(e.pointerId, -1); syncLaneHeld(from, e.timeStamp); return }
-  if (from < 0) { touchPointers.set(e.pointerId, to); syncLaneHeld(to, e.timeStamp); press(to, e.timeStamp); return }
-  const step = to > from ? 1 : -1;
-  for (let lane = from + step; ; lane += step) {
-    touchPointers.set(e.pointerId, lane); syncLaneHeld(lane - step, e.timeStamp); syncLaneHeld(lane, e.timeStamp); press(lane, e.timeStamp);
-    if (lane === to) break;
+  const samples = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+  for (const sample of samples.length ? samples : [e]) {
+    const from = touchPointers.get(e.pointerId), to = pointerLane(sample), sampleTime = sample.timeStamp || e.timeStamp;
+    if (from === to) continue;
+    if (to < 0) { touchPointers.set(e.pointerId, -1); syncLaneHeld(from, sampleTime); continue }
+    if (from < 0) { touchPointers.set(e.pointerId, to); syncLaneHeld(to, sampleTime); press(to, sampleTime); continue }
+    const step = to > from ? 1 : -1;
+    for (let lane = from + step; ; lane += step) {
+      touchPointers.set(e.pointerId, lane); syncLaneHeld(lane - step, sampleTime); syncLaneHeld(lane, sampleTime); press(lane, sampleTime);
+      if (lane === to) break;
+    }
   }
 }, { passive: false });
 function releaseTouch(e) {
@@ -3318,6 +3677,7 @@ function finishCalibration(run) {
   run.finished = true; calibrationRun = null;
   const errors = run.errors.filter(x => x !== null);
   $('#calibrationTap').hidden = true; $('#calibrationStart').hidden = false; $('#calibrationStart').textContent = 'calibrate again';
+  calibrationLockUntil = performance.now() + 1600; $('#calibrationStart').disabled = true; setTimeout(() => { $('#calibrationStart').disabled = false }, 1600);
   if (errors.length < Math.max(3, Math.ceil(run.measure * .6))) {
     $('#calibrationMessage').textContent = `Only ${errors.length} clean taps. Try again and tap once on each beat.`;
     return;
@@ -3393,7 +3753,8 @@ function calibrationTap(event) {
   if (done === run.measure) finishCalibration(run);
 }
 $('#calibrateOffset').onclick = () => startCalibration(false);
-$('#calibrationStart').onclick = () => startCalibration(calibrationShort);
+let calibrationLockUntil = 0;
+$('#calibrationStart').onclick = () => { if (performance.now() < calibrationLockUntil) return; startCalibration(calibrationShort) };
 $('#calibrationTap').addEventListener('pointerdown', e => { e.preventDefault(); calibrationTap(e) });
 $('#calibrationBack').onclick = returnFromCalibration;
 $('#mobilePause').addEventListener('pointerdown', e => e.stopPropagation());
@@ -3446,6 +3807,8 @@ addEventListener('keydown', e => {
   if ($settings.classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeSet() } return }
   if ($mpModal.classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeMpModal() } return }
   if ($mpReady.classList.contains('on')) { if (k === 'escape') { uiSound('back'); $('#cancelMpReady').click() } return }
+  if ($('#createChoice').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeCreateChoice() } return }
+  if ($('#libraryModal').classList.contains('on')) { if (k === 'escape') { uiSound('back'); closeLibrary() } return }
   if (mode === 'title' && (k === 'enter' || e.code === 'Space') && !e.target.closest('button')) {
     e.preventDefault(); enterMainMenu();
   } else if (mode === 'home') {
@@ -3495,5 +3858,5 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'title') drawTitle(now); else if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
-syncFullscreenUI(); initMidi(); applyCfg(); renderList(); startTitleAudio(); requestAnimationFrame(loop);
+syncFullscreenUI(); initMidi(); applyCfg(); renderList(); startTitleAudio(); loadSavedSongs(); requestAnimationFrame(loop);
 })();

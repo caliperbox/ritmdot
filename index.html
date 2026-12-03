@@ -26,6 +26,7 @@
     <p class="titleSub">find your flow</p>
     <div class="titleActions">
       <button id="enterGame" class="titlePlay"><span>enter the crate</span><b>↗</b></button>
+      <div class="titleRow"><button id="titleSettings" class="titleSec">settings</button><button id="titleMp" class="titleSec">multiplayer</button></div>
       <button id="startCalibration" class="titleCalibration">quick audio calibration <span>· 4 taps</span></button>
     </div>
     <p class="titleFoot">headphones recommended <span>·</span> press enter to continue</p>
@@ -38,15 +39,15 @@
     <div class="topRow">
       <h1>RITM<i>.</i></h1>
       <div class="topActions">
-        <button id="mpBadge" hidden></button>
+        <button id="backTitle" title="Back to the title screen">back</button><button id="mpBadge" hidden></button>
         <button id="fsBtn" title="Toggle fullscreen (F)">fullscreen</button>
       </div>
     </div>
     <label class="search"><span>/</span><input id="q" placeholder="search the crate" autocomplete="off" spellcheck="false"></label>
     <ul id="list"></ul>
-    <footer><button id="openSet">settings &amp; controls</button><button id="openMp">multiplayer</button><button id="shuffleSong">shuffle</button><button id="createSong">create new song</button><button id="importSong">import chart</button><span>New? Settings explain controls, timing &amp; visuals.</span><span>Calibration is Recommended</span></footer>
+    <footer><button id="openSet">settings &amp; controls</button><button id="createSong">create song</button><button id="openMp">multiplayer</button><span>New? Settings explain controls, timing &amp; visuals.</span><span>Calibration is Recommended</span></footer>
   </div>
-  <div class="right"><canvas id="disc"></canvas><div id="info"></div></div>
+  <div class="right"><canvas id="disc"></canvas><div id="mpBoard" hidden></div><div id="info"></div></div>
 </section>
 
 <section id="game" class="screen">
@@ -71,7 +72,7 @@
   </div>
 </section>
 
-<section id="pause" class="screen ov"><div class="box"><h2>paused</h2><button id="resume">resume</button><button id="quit">leave song</button></div></section>
+<section id="pause" class="screen ov"><div class="box"><h2>paused</h2><p id="pauseNote" class="recordHint"></p><button id="resume">resume</button><button id="restart">restart</button><button id="quit">leave song</button></div></section>
 <section id="results" class="screen ov"></section>
 
 <section id="mpModal" class="screen ov">
@@ -176,9 +177,10 @@
       <p id="impInfo" class="recordHint"></p>
     </div>
     <div id="impEmbeddedBox" class="impEmbeddedBox" hidden>
-      <p class="recordHint">Embedded music detected: <strong id="impEmbeddedName"></strong> — ready to use automatically.</p>
+      <p class="recordHint">Embedded media detected: <strong id="impEmbeddedName"></strong> — ready to use automatically.</p>
       <div class="impEmbeddedActions">
         <a id="impDownloadAudio" class="var impDlBtn">download audio</a>
+        <button type="button" id="impUseMp3" class="var" hidden>use MP3 instead</button>
         <button type="button" id="impToggleCustomMedia" class="var">replace music (optional)</button>
       </div>
     </div>
@@ -276,13 +278,43 @@
     <button id="closeBgCustom">done</button>
   </div>
 </section>
+<section id="createChoice" class="screen ov"><div class="box wide">
+  <p class="calibrationEyebrow">song crate</p>
+  <h2>create song</h2>
+  <button id="chooseImport">import chart</button>
+  <p class="settingHelp">Bring in a .fnfc, FNF .json or osu!mania chart. It is saved on this device.</p>
+  <button id="chooseRecord">record your own</button>
+  <p class="settingHelp">Pick a video or audio file and tap out the chart yourself.</p>
+  <button id="chooseBrowse">browse saved songs</button>
+  <p class="settingHelp">See every song stored on this device, jump to it, or remove it.</p>
+  <button id="closeCreateChoice">cancel</button>
+</div></section>
+<section id="libraryModal" class="screen ov"><div class="box wide">
+  <p class="calibrationEyebrow">song crate</p>
+  <h2>saved songs</h2>
+  <p class="recordHint">Imported, recorded and party-received songs live in this browser's IndexedDB and survive reloads.</p>
+  <div id="libList" class="libList"></div>
+  <button id="closeLibrary">done</button>
+</div></section>
+<div id="practicePanel" hidden>
+  <button id="prToggle" type="button">practice mode</button>
+  <div id="prBody">
+    <div class="prRow"><span>speed</span><input id="prRate" type="range" min=".25" max="2" step=".05" value="1"><b id="prRateV">1.00x</b></div>
+    <div class="prRow"><span>scroll</span><input id="prScroll" type="range" min=".5" max="2" step=".05" value="1"><b id="prScrollV">1.00x</b></div>
+    <div class="prRow"><span>seek</span><input id="prSeek" type="range" min="0" max="1000" step="1" value="0"><b id="prPos">0:00 / 0:00</b></div>
+    <div class="prBtns"><button id="prBack" type="button">-5s</button><button id="prPause" type="button">pause</button><button id="prFwd" type="button">+5s</button></div>
+    <div class="prBtns"><button id="prA" type="button">set A</button><button id="prB" type="button">set B</button><button id="prLoop" type="button">loop: off</button><button id="prClr" type="button">clear</button></div>
+    <div class="prBtns"><button id="prAuto" type="button">autoplay: off</button><button id="prHit" type="button">hit sfx: off</button></div>
+    <div class="prBtns"><button id="prRestart" type="button">restart</button></div>
+    <p class="prHint">keys: [ ] seek 5s - minus / equals = speed</p>
+  </div>
+</div>
 <div id="midiToast" role="status" aria-live="polite" hidden></div>
 <div id="wipe"></div>
 <div id="fps" hidden></div>
 
 <!-- add one script line per song. each song file lives in /songs, its video in /vids -->
 <script src="songs/sillybnuy.js"></script>
-<script src="songs/dadbattle.js"></script>
 <script src="songs/sillybilly.js"></script>
 <script src="songs/etude.js"></script>
 <script src="songs/freedomdive.js"></script>
@@ -291,8 +323,11 @@
 <script src="songs/badapple.js"></script>
 <script src="songs/hallway.js"></script>
 <script src="songs/universalcollapse.js"></script>
+<script src="songs/dadbattle.js"></script>
 <script src="songs/sigma.js"></script>
 <script src="songs/sevenseas.js"></script>
+<script src="songs/retrynow.js"></script>
+<script src="songs/ghost.js"></script>
 
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="game.js"></script>
