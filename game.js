@@ -157,7 +157,7 @@ function startVideo(g, tries = 0) {
   });
 }
 let mode = 'loading', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, titleAudioSource = null, calibrationRun = null, calibrationReturn = 'settings', calibrationShort = false, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0, fadeTimer = null;
-let welcomeStep = 'hello', welcomeExperience = 'new', welcomeDoTutorial = true, welcomeTutorialPending = false;
+let welcomeStep = 'hello', welcomeExperience = 'new', welcomeDoTutorial = true, welcomeTutorialPending = false, welcomeRebind = -1;
 const videoUrls = new Map();
 const HOLD_RECORD_MIN = .18;
 let W = innerWidth, H = innerHeight, L = {}, fake = location.protocol === 'file:', bins = new Uint8Array(64), pt, mediaUnlocked = false;
@@ -921,7 +921,7 @@ function spec(t) {
 
 /* ---------- screens ---------- */
 const show = (...ids) => document.querySelectorAll('.screen').forEach(e => e.classList.toggle('on', ids.includes(e.id)));
-const WELCOME_STEPS = ['hello', 'experience', 'confirm', 'calibration', 'tutorialReady', 'speed', 'direction', 'features'];
+const WELCOME_STEPS = ['hello', 'experience', 'confirm', 'keybinds', 'calibration', 'tutorialReady', 'speed', 'direction', 'features'];
 function renderWelcome() {
   const index = WELCOME_STEPS.indexOf(welcomeStep);
   document.querySelectorAll('.welcomePage').forEach(page => { page.hidden = page.dataset.welcomeStep !== welcomeStep });
@@ -929,6 +929,11 @@ function renderWelcome() {
   $('#welcomeProgressBar').style.width = `${(index + 1) / WELCOME_STEPS.length * 100}%`;
   $('#welcomeExperienceLabel').textContent = welcomeExperience === 'new' ? 'new to rhythm games' : welcomeExperience === 'some' ? 'played a little' : 'an experienced player';
   $('#welcomeKeys').textContent = cfg.keys.map(key => key.toUpperCase()).join(' · ');
+  if ($('#welcomeKeysGrid')) {
+    $('#welcomeKeysGrid').innerHTML = cfg.keys.map((key, lane) =>
+      `<button class="welcomeKeybind${welcomeRebind === lane ? ' active' : ''}" data-welcome-bind="${lane}" style="--lane-color:${C[lane]}" aria-label="Lane ${lane + 1}, currently ${key.toUpperCase()}"><span>Lane ${lane + 1}</span><strong>${welcomeRebind === lane ? '…' : key.toUpperCase()}</strong></button>`
+    ).join('');
+  }
   $('#welcomeSpeed').value = cfg.speed;
   $('#welcomeSpeedValue').textContent = `${cfg.speed.toFixed(2)}×`;
   document.querySelectorAll('.speedPreview').forEach(preview => {
@@ -963,8 +968,22 @@ document.querySelectorAll('[data-experience]').forEach(button => button.addEvent
 }));
 document.querySelectorAll('[data-tutorial-choice]').forEach(button => button.addEventListener('click', () => {
   welcomeDoTutorial = button.dataset.tutorialChoice === 'yes';
-  setWelcomeStep('calibration');
+  setWelcomeStep('keybinds');
 }));
+$('#welcomeKeysGrid').addEventListener('click', event => {
+  const button = event.target.closest('[data-welcome-bind]');
+  if (!button) return;
+  welcomeRebind = +button.dataset.welcomeBind;
+  $('#welcomeKeybindStatus').textContent = `Press a key for lane ${welcomeRebind + 1}. Escape cancels.`;
+  renderWelcome();
+  uiSound('select');
+});
+$('#welcomeKeybindContinue').onclick = () => {
+  welcomeRebind = -1;
+  $('#welcomeKeybindStatus').textContent = 'Click a lane to change it.';
+  save();
+  setWelcomeStep('calibration');
+};
 $('#welcomeCalibrate').onclick = () => startCalibration(false);
 $('#welcomeCalibrationContinue').onclick = () => {
   setWelcomeStep(welcomeDoTutorial ? 'tutorialReady' : 'speed');
@@ -5129,6 +5148,23 @@ function moveFocus(direction) {
 /* ---------- input ---------- */
 addEventListener('keydown', e => {
   if (mode === 'editor' && ed.open) { edKeydown(e); return }
+  if (welcomeRebind >= 0 && mode === 'welcome') {
+    e.preventDefault();
+    const k = e.key.toLowerCase();
+    if (k === 'escape') {
+      welcomeRebind = -1;
+      $('#welcomeKeybindStatus').textContent = 'Click a lane to change it.';
+    } else if (!/^(arrow|enter|tab)/.test(k)) {
+      cfg.keys[welcomeRebind] = k;
+      rebuildInputCache();
+      save();
+      $('#welcomeKeybindStatus').textContent = `Lane ${welcomeRebind + 1} uses ${k.toUpperCase()}.`;
+      welcomeRebind = -1;
+      uiSound('confirm');
+    }
+    renderWelcome();
+    return;
+  }
   if (!$('#welcomeLesson').hidden) {
     if (e.key === 'Enter' || e.code === 'Space') { e.preventDefault(); continueWelcomeLesson() }
     return;
