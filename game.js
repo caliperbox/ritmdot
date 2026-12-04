@@ -3085,7 +3085,7 @@ function bumpCombo(pop) {
 }
 function hapticCue(isHold) {
   if (!cfg.haptics || typeof navigator.vibrate !== 'function') return;
-  navigator.vibrate(isHold ? 12 : 50);
+  navigator.vibrate(isHold ? 12 : 20);
 }
 function hit(n, e, playerInput = true) {
   if (playerInput) hapticCue(!!n.dur);
