@@ -36,7 +36,7 @@ cfg.noteGlow = Math.max(0, Math.min(1.5, cfg.noteGlow));
 if (!HOLD_STYLES.includes(cfg.holdStyle)) cfg.holdStyle = 'solid';
 if (typeof cfg.laneWidth !== 'number' || !Number.isFinite(cfg.laneWidth)) cfg.laneWidth = 1;
 cfg.laneWidth = Math.max(.6, Math.min(1.5, cfg.laneWidth));
-if (typeof cfg.bgSel !== 'string') cfg.bgSel = null;
+if (typeof cfg.bgSel !== 'string') cfg.bgSel = 'default';
 cfg.bgShuffle = !!cfg.bgShuffle; cfg.bgReact = cfg.bgReact !== false; cfg.showFps = !!cfg.showFps; cfg.mpFocus = !!cfg.mpFocus;
 const coarseMQ = matchMedia('(pointer: coarse)');
 let isCoarse = coarseMQ.matches;
@@ -4710,7 +4710,7 @@ function initMidi() {
 }
 
 /* ---------- background images (shown behind audio-only songs) + fps ---------- */
-const bgImages = [], bgEl = $('#bgImg'), bgOff = { x: 0, y: 0 }, fpsEl = $('#fps');
+const bgImages = [{ id: 'default', name: 'default background', url: 'icons/defaultbackground.jpg', builtIn: true }], bgEl = $('#bgImg'), bgOff = { x: 0, y: 0 }, fpsEl = $('#fps');
 const BG_DIRS = [[-1, 0], [0, 1], [0, -1], [1, 0]];
 const BG_SHIFT = .004; // fraction of screen height moved per hit (tiny on purpose)
 const AUDIO_EXT = /\.(mp3|ogg|oga|wav|m4a|aac|flac|opus)([?#]|$)/i;
@@ -4737,7 +4737,7 @@ function bgStatus(t) { const el = $('#bgStatus'); if (el) el.textContent = t || 
 function renderBgList() {
   const grid = $('#bgGrid'); if (!grid) return;
   grid.innerHTML = bgImages.length
-    ? bgImages.map(x => '<div class="bgCard' + (!cfg.bgShuffle && cfg.bgSel === x.id ? ' on' : '') + '" data-id="' + x.id + '" role="button" tabindex="0" style="background-image:url(' + x.url + ')"><span>' + x.name + '</span><button type="button" class="bgDel" data-del="' + x.id + '" aria-label="Remove image">&times;</button></div>').join('')
+    ? bgImages.map(x => '<div class="bgCard' + (!cfg.bgShuffle && cfg.bgSel === x.id ? ' on' : '') + '" data-id="' + x.id + '" role="button" tabindex="0" style="background-image:url(' + x.url + ')"><span>' + x.name + '</span>' + (x.builtIn ? '' : '<button type="button" class="bgDel" data-del="' + x.id + '" aria-label="Remove image">&times;</button>') + '</div>').join('')
     : '<p class="recordHint">No images yet. Upload some and they will show behind audio-only songs.</p>';
   $('#bgShuffleBtn').textContent = cfg.bgShuffle ? 'random shuffle: on' : 'random shuffle: off';
   $('#bgReact').checked = cfg.bgReact;
@@ -4767,7 +4767,7 @@ async function bgLoad() {
   try {
     const rows = await bgTx('readonly', st => st.getAll());
     for (const row of rows || []) if (row.blob && !bgImages.some(x => x.id === row.id)) bgImages.push({ id: row.id, name: row.name, url: URL.createObjectURL(row.blob) });
-    if (cfg.bgSel && !bgImages.some(x => x.id === cfg.bgSel)) cfg.bgSel = bgImages.length ? bgImages[0].id : null;
+    if (!bgImages.some(x => x.id === cfg.bgSel)) cfg.bgSel = bgImages[0].id;
   } catch (error) { console.error('Could not load background images:', error) }
   renderBgList();
   if (mode === 'home') syncHomeBg();

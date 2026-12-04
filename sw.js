@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ritm-app-shell-v2';
+const CACHE_NAME = 'ritm-app-shell-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -8,6 +8,7 @@ const APP_SHELL = [
   './manifest.webmanifest',
   './icons/ritm-192.png',
   './icons/ritm-512.png',
+  './icons/defaultbackground.jpg',
   './songs/tutorial.js',
   './songs/sweden.js',
   './songs/sillybnuy.js',
