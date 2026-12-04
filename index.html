@@ -7,12 +7,125 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css"></head>
-<body class="title">
+<body class="loading">
 <video id="vid" playsinline webkit-playsinline muted preload="auto"></video>
 <audio id="titleAudio" src="vids/Drum Solos.mp3" preload="auto" loop></audio>
 <div id="bgImg"></div>
 
-<section id="title" class="screen on" aria-label="Ritm title screen">
+<section id="loading" class="screen on" aria-label="Loading Ritm">
+  <div class="loadOrbit" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <main class="loadPanel">
+    <header class="loadHeader"><span><i></i> RITM <b>///</b> STARTUP</span><span id="loadCount">0 / 0</span></header>
+    <p class="loadKicker">Preparing the crate</p>
+    <h1>Getting things<br><em>in rhythm.</em></h1>
+    <p id="loadStatus" role="status">Loading your library and audio…</p>
+    <div id="loadProgress" class="loadProgress" role="progressbar" aria-label="Startup progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="loadProgressBar"></span></div>
+    <div class="loadDetails"><span id="loadDetail">Checking saved charts and settings</span><span class="loadPulse">● ● ●</span></div>
+    <p id="loadRemoteNote" class="loadRemoteNote"></p>
+    <button id="loadRetry" class="loadRetry" hidden>retry loading</button>
+    <button id="loadContinue" class="loadContinue" hidden>continue anyway</button>
+    <div class="loadWave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <footer>FIRST WE TUNE IN <b>///</b> THEN WE PLAY</footer>
+  </main>
+</section>
+
+<section id="welcome" class="screen" aria-label="First session setup">
+  <div class="welcomeGlow" aria-hidden="true"></div>
+  <main class="welcomeShell">
+    <header class="welcomeHeader">
+      <span><i></i> RITM <b>///</b> FIRST SESSION</span>
+      <span id="welcomeProgress">01 / 08</span>
+    </header>
+    <div class="welcomeProgress"><span id="welcomeProgressBar"></span></div>
+    <div class="welcomePages">
+      <article class="welcomePage" data-welcome-step="hello">
+        <p class="welcomeKicker">A quick warm-up · not the title screen</p>
+        <h2>Hey, <em>player.</em><br>Welcome to Ritm.</h2>
+        <p class="welcomeCopy">Before we drop you into the crate, let's get your timing and playfield feeling right. No pressure. You can skip the gameplay lesson and change everything later.</p>
+        <button class="welcomePrimary" data-welcome-next>let's set you up <span>↗</span></button>
+      </article>
+      <article class="welcomePage" data-welcome-step="experience" hidden>
+        <p class="welcomeKicker">First, a little context</p>
+        <h2>Have you played a<br><em>rhythm game</em> before?</h2>
+        <p class="welcomeCopy">There is no wrong answer. This just helps us make the next step feel right.</p>
+        <div class="welcomeChoices">
+          <button data-experience="new">No, I'm new</button>
+          <button data-experience="some">A little</button>
+          <button data-experience="played">Yeah, plenty</button>
+        </div>
+      </article>
+      <article class="welcomePage" data-welcome-step="confirm" hidden>
+        <p class="welcomeKicker">Your call · <span id="welcomeExperienceLabel">new to rhythm games</span></p>
+        <h2>Want a quick<br><em>guided intro?</em></h2>
+        <p class="welcomeCopy">We'll play a short practice section and pause a few times to explain what you're seeing. It takes about half a minute, and you can skip it.</p>
+        <div class="welcomeChoices">
+          <button class="welcomePrimary" data-tutorial-choice="yes">yes, show me</button>
+          <button data-tutorial-choice="no">skip the gameplay intro</button>
+        </div>
+      </article>
+      <article class="welcomePage" data-welcome-step="calibration" hidden>
+        <p class="welcomeKicker">Step 02 · make the beat feel right</p>
+        <h2>Let's tune your<br><em>audio timing.</em></h2>
+        <p class="welcomeCopy">Calibration starts with four full count-in beats. Listen and watch first; only start tapping when the screen tells you. No surprise taps after two beats.</p>
+        <div class="welcomeChoices">
+          <button class="welcomePrimary" id="welcomeCalibrate">start audio calibration <span>♪</span></button>
+          <button data-welcome-next>skip for now</button>
+        </div>
+        <p class="welcomeFine">Headphones recommended · you can recalibrate in settings any time.</p>
+      </article>
+      <article class="welcomePage" data-welcome-step="tutorialReady" hidden>
+        <p class="welcomeKicker">Step 03 · hands on</p>
+        <h2>Let's play a<br><em>tiny lesson.</em></h2>
+        <p class="welcomeCopy">Watch the notes travel toward the line. Press <strong id="welcomeKeys">A · S · K · L</strong> when they arrive. We'll stop the music between a few early examples so you have time to take it in.</p>
+        <button class="welcomePrimary" id="welcomeStartTutorial">enter the practice <span>▸</span></button>
+        <p id="welcomeTutorialError" class="welcomeFine" role="status" hidden></p>
+      </article>
+      <article class="welcomePage" data-welcome-step="speed" hidden>
+        <p class="welcomeKicker">Step 04 · find your pace</p>
+        <h2>Choose a<br><em>scroll speed.</em></h2>
+        <p class="welcomeCopy">This changes how far ahead notes appear. Try a value and watch the live preview beside it. You can fine-tune it later in settings.</p>
+        <label class="welcomeSpeedLabel" for="welcomeSpeed">scroll speed <strong id="welcomeSpeedValue">1.15×</strong></label>
+        <input id="welcomeSpeed" type="range" min=".75" max="2.25" step=".05">
+        <div id="welcomeSpeedPreview" class="speedPreview down" aria-label="Live scroll speed preview">
+          <span class="speedLane"><i></i><b></b></span><span class="speedLane"><i></i><b></b></span>
+          <span class="speedLane"><i></i><b></b></span><span class="speedLane"><i></i><b></b></span>
+          <span class="speedReceptor"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <p class="welcomeFine">Higher speed spaces notes farther apart; it does not change the song tempo.</p>
+        <button class="welcomePrimary" data-welcome-next>that feels good <span>↗</span></button>
+      </article>
+      <article class="welcomePage" data-welcome-step="direction" hidden>
+        <p class="welcomeKicker">Step 05 · pick your view</p>
+        <h2>Which way should<br>notes <em>scroll?</em></h2>
+        <p class="welcomeCopy">Pick the direction that feels most natural. The preview updates as soon as you choose.</p>
+        <div class="welcomeDirectionChoices">
+          <button data-scroll-direction="down"><span class="directionArrow">↓</span><strong>downscroll</strong><small>notes move toward the bottom</small></button>
+          <button data-scroll-direction="up"><span class="directionArrow">↑</span><strong>upscroll</strong><small>notes move toward the top</small></button>
+        </div>
+        <div class="speedPreview directionPreview down" aria-hidden="true">
+          <span class="speedLane"><i></i><b></b></span><span class="speedLane"><i></i><b></b></span>
+          <span class="speedLane"><i></i><b></b></span><span class="speedLane"><i></i><b></b></span>
+          <span class="speedReceptor"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <button class="welcomePrimary" data-welcome-next>lock it in <span>↗</span></button>
+      </article>
+      <article class="welcomePage" data-welcome-step="features" hidden>
+        <p class="welcomeKicker">You're all set</p>
+        <h2>There's more<br><em>to discover.</em></h2>
+        <div class="welcomeFeatureGrid">
+          <div><span>01</span><strong>Play together</strong><p>Meet up with a friend in multiplayer.</p></div>
+          <div><span>02</span><strong>Make it yours</strong><p>Explore settings, controls, note styles and visuals.</p></div>
+          <div><span>03</span><strong>Bring your charts</strong><p>Create your own charts or import ones you already have.</p></div>
+        </div>
+        <p class="welcomeCopy">Everything will be waiting in the crate. Have fun finding your flow.</p>
+        <button class="welcomePrimary" id="welcomeFinish">take me to Ritm <span>↗</span></button>
+      </article>
+    </div>
+    <footer class="welcomeFooter"><span>TAKE YOUR TIME</span><span>///</span><span>FIND YOUR FLOW</span></footer>
+  </main>
+</section>
+
+<section id="title" class="screen" aria-label="Ritm title screen">
   <canvas id="titleCv" aria-hidden="true"></canvas>
   <div class="titleFrame" aria-hidden="true"></div>
   <header class="titleHeader">
@@ -65,6 +178,16 @@
   <div id="ttl"></div><div id="count"></div>
 </section>
 
+<div id="welcomeLesson" class="welcomeLesson" hidden role="dialog" aria-modal="true" aria-labelledby="welcomeLessonTitle">
+  <div class="welcomeLessonCard">
+    <p class="welcomeKicker"><span id="welcomeLessonStep">PAUSE 01</span> · TAKE YOUR TIME</p>
+    <h2 id="welcomeLessonTitle"></h2>
+    <p id="welcomeLessonCopy" class="welcomeCopy"></p>
+    <button id="welcomeLessonContinue" class="welcomePrimary">continue <span>▸</span></button>
+    <button id="welcomeLessonSkip" class="welcomeLessonSkip">skip the rest of the lesson</button>
+  </div>
+</div>
+
 <section id="calibration" class="screen">
   <div class="calibrationPanel">
     <p class="calibrationEyebrow">device setup · display-synced 100 bpm</p>
@@ -73,6 +196,7 @@
     <p id="calibrationMessage" role="status">Follow the sound and on-screen pulse through the count-in, then tap once per beat.</p>
     <button id="calibrationStart">start calibration</button>
     <button id="calibrationTap" hidden>tap with the beat</button>
+    <button id="welcomeCalibrationContinue" hidden>continue setup</button>
     <button id="calibrationBack">back to settings</button>
   </div>
 </section>
@@ -172,8 +296,8 @@
   </div>
   <div class="box wide" id="importSetup" hidden>
     <h2>import chart</h2>
-    <p class="recordHint">Supports .fnfc, FNF .json (classic, Psych Engine, v-slice) and osu!mania .osu / .osz. Friday Night Funkin charts are split into BF and Enemy variations. Charts with other key counts are folded to 4 lanes.</p>
-    <label class="lbl" for="impFile">chart file</label><input id="impFile" type="file" accept=".fnfc,.json,.osu,.osz,.zip">
+    <p class="recordHint">Supports .ritm, .fnfc, FNF .json (classic, Psych Engine, v-slice) and osu!mania .osu / .osz. Friday Night Funkin charts are split into BF and Enemy variations. Charts with other key counts are folded to 4 lanes.</p>
+    <label class="lbl" for="impFile">chart file</label><input id="impFile" type="file" accept=".ritm,.fnfc,.json,.osu,.osz,.zip">
     <div id="impFields" hidden>
       <label class="lbl" for="impTitle">song title</label><input id="impTitle" class="textInput">
       <label class="lbl" for="impArtist">artist</label><input id="impArtist" class="textInput">
@@ -209,6 +333,105 @@
     <div class="recordActions"><button id="copySong">copy JS</button><button id="playRecorded">play recorded song</button><button id="closeRecorder">close</button></div>
     <p id="copyStatus" class="recordHint" role="status"></p>
     <a id="mediaDl" hidden>download the extracted audio and save it into vids/</a>
+  </div>
+</section>
+
+<section id="chartEditor" class="screen" aria-label="Ritm chart editor">
+  <div class="edApp">
+    <header class="edHeader">
+      <div class="edBrand"><p>RITM <b>///</b> CHART EDITOR</p><h2><span id="edTitleLbl">Untitled</span><em id="edDirty"></em></h2></div>
+      <div class="edHeaderActions">
+        <button id="edOpenFileBtn" type="button">open chart</button><input id="edImportFile" type="file" accept=".ritm,.fnfc,.json,.osu,.osz,.zip" hidden>
+        <button id="edSave" type="button" class="edPrimary">save to crate</button>
+        <button id="edTestPlay" type="button">test play</button>
+        <button id="edClose" type="button" aria-label="Close chart editor">close</button>
+      </div>
+    </header>
+    <p id="edStatus" class="edStatus" role="status" aria-live="polite"></p>
+    <div class="edWorkspace">
+      <aside class="edSide edMeta">
+        <div class="edSectionHead"><span>01</span><h3>song setup</h3></div>
+        <label for="edTitle">title</label><input id="edTitle" class="edInput" maxlength="60" value="New song">
+        <label for="edArtist">artist</label><input id="edArtist" class="edInput" maxlength="60" value="Unknown artist">
+        <div class="edInline">
+          <div><label for="edBpm">BPM</label><input id="edBpm" class="edInput" type="number" min="1" max="400" step=".1" value="120"></div>
+          <div><label for="edOffset">offset ms</label><input id="edOffset" class="edInput" type="number" step=".1" value="0"></div>
+        </div>
+        <label class="edCheck"><input id="edRetime" type="checkbox"><span>retime notes when BPM/offset changes</span></label>
+        <div class="edInline">
+          <div><label for="edDiff">difficulty</label><select id="edDiff" class="edInput"><option value="1">Easy</option><option value="2">Normal</option><option value="3" selected>Hard</option><option value="4">Expert</option><option value="5">Master</option></select></div>
+          <div><label for="edPreview">preview sec</label><input id="edPreview" class="edInput" type="number" min="0" step=".1" value="0"></div>
+        </div>
+        <label for="edColor">crate color</label><input id="edColor" class="edColor" type="color" value="#ff4a1c">
+        <div class="edSectionHead"><span>02</span><h3>audio / video</h3></div>
+        <label for="edMedia">choose local media</label><input id="edMedia" class="edFile" type="file" accept="audio/*,video/*,.mp3,.ogg,.wav,.m4a,.mp4,.webm">
+        <label for="edLink">direct media URL (optional)</label><input id="edLink" class="edInput" placeholder="https://.../audio.mp3">
+        <button id="edClearMedia" type="button" class="edTextButton">remove selected media</button>
+        <p id="edMediaInfo" class="edHelp">No audio yet. Choose a file or paste a link.</p>
+        <button id="edDownloadMedia" type="button" class="edTextButton">download current media</button>
+      </aside>
+      <main class="edCenter">
+        <div class="edTransport">
+          <button id="edUndo" type="button" title="Undo (Ctrl+Z)">↶</button>
+          <button id="edRedo" type="button" title="Redo (Ctrl+Y)">↷</button>
+          <span class="edTransportRule"></span>
+          <button id="edPlay" type="button" class="edPlay">play</button>
+          <button id="edStop" type="button">stop</button>
+          <button id="edRec" type="button" class="edRecord">record input</button>
+          <button id="edMetro" type="button">metronome</button>
+          <button id="edTick" type="button">note ticks</button>
+          <span id="edTime">0:00.000</span>
+        </div>
+        <input id="edSeek" class="edSeek" aria-label="Seek song timeline" type="range" min="0" max="60000" step="10" value="0">
+        <div class="edCanvasWrap">
+          <canvas id="edCv" aria-label="Four-lane chart timeline"></canvas>
+          <div class="edCanvasHint">CLICK TO SELECT · DRAW / HOLD TOOL TO PLACE · WHEEL TO SCROLL · CTRL+WHEEL TO ZOOM</div>
+          <div class="edCanvasBadge">4K <span>///</span> <b id="edSelInfo">(0)</b></div>
+        </div>
+        <div class="edToolsRow">
+          <div id="edTools" class="edToolGroup" role="group" aria-label="Editor tool">
+            <button type="button" data-tool="select" class="on">select <kbd>1</kbd></button>
+            <button type="button" data-tool="draw">draw <kbd>2</kbd></button>
+            <button type="button" data-tool="hold">hold <kbd>3</kbd></button>
+            <button type="button" data-tool="erase">erase <kbd>4</kbd></button>
+          </div>
+          <label class="edSelectLabel">snap
+            <select id="edSnap" class="edInput">
+              <option value="0">free</option><option value="1">1/1</option><option value="2">1/2</option><option value="3">1/3</option><option value="4" selected>1/4</option><option value="6">1/6</option><option value="8">1/8</option><option value="12">1/12</option><option value="16">1/16</option><option value="24">1/24</option><option value="32">1/32</option><option value="48">1/48</option><option value="64">1/64</option>
+            </select>
+          </label>
+          <label class="edZoomLabel">zoom <input id="edZoom" type="range" min=".08" max=".8" step=".01" value=".32"></label>
+        </div>
+      </main>
+      <aside class="edSide edInspector">
+        <div class="edSectionHead"><span>03</span><h3>variations</h3></div>
+        <select id="edVarSel" class="edInput" aria-label="Current variation"></select>
+        <input id="edVarName" class="edInput" maxlength="40" aria-label="Variation name">
+        <div class="edButtonRow"><button id="edVarAdd" type="button">add</button><button id="edVarCopy" type="button">duplicate</button><button id="edVarDel" type="button">delete</button></div>
+        <div class="edSectionHead"><span>04</span><h3>selection</h3></div>
+        <div class="edButtonGrid">
+          <button id="edCopy" type="button" class="edNeedSel">copy</button><button id="edCut" type="button" class="edNeedSel">cut</button>
+          <button id="edPaste" type="button">paste</button><button id="edDelete" type="button" class="edNeedSel">delete</button>
+          <button id="edMirror" type="button" class="edNeedSel">mirror</button><button id="edReverse" type="button" class="edNeedSel">reverse</button>
+          <button id="edQuant" type="button" class="edNeedSel">quantize</button><button id="edToTaps" type="button" class="edNeedSel">to taps</button>
+          <button id="edNudgePrev" type="button" class="edNeedSel">− snap</button><button id="edNudgeNext" type="button" class="edNeedSel">+ snap</button>
+          <button id="edLanePrev" type="button" class="edNeedSel">lane ←</button><button id="edLaneNext" type="button" class="edNeedSel">lane →</button>
+        </div>
+        <label for="edHoldLen">hold length (beats)</label><div class="edInline"><input id="edHoldLen" class="edInput" type="number" min="0" step=".25" value="1"><button id="edHoldApply" type="button" class="edNeedSel">apply</button></div>
+        <div class="edSectionHead"><span>05</span><h3>view & export</h3></div>
+        <label class="edCheck"><input id="edGhost" type="checkbox" checked><span>show other variations as ghosts</span></label>
+        <label class="edCheck"><input id="edRecSnap" type="checkbox" checked><span>snap live recording</span></label>
+        <button id="edDir" type="button">downscroll</button>
+        <label for="edRate">playback rate <span id="edRateLabel">1.00×</span></label><input id="edRate" type="range" min=".5" max="1.5" step=".05" value="1">
+        <button id="edWaveBtn" type="button">waveform: on</button>
+        <div class="edExportGroup">
+          <button id="edExportRitm" type="button">export .ritm</button>
+          <button id="edExportFnf" type="button">export FNF JSON</button>
+          <button id="edExportOsu" type="button">export osu!mania</button>
+        </div>
+      </aside>
+    </div>
+    <footer class="edFooter"><span id="edStats">0 notes · 1 variation</span><span>SPACE play/stop · CTRL+Z undo · DEL remove · arrows nudge</span></footer>
   </div>
 </section>
 
@@ -287,9 +510,11 @@
   <p class="calibrationEyebrow">song crate</p>
   <h2>create song</h2>
   <button id="chooseImport">import chart</button>
-  <p class="settingHelp">Bring in a .fnfc, FNF .json or osu!mania chart. It is saved on this device.</p>
-  <button id="chooseRecord">record your own</button>
-  <p class="settingHelp">Pick a video or audio file and tap out the chart yourself.</p>
+  <p class="settingHelp">Bring in a .ritm, .fnfc, FNF .json or osu!mania chart. It is saved on this device.</p>
+  <button id="chooseEditor">open chart editor</button>
+  <p class="settingHelp">Draw and edit notes, record live input, test play, then save or export your chart.</p>
+  <button id="chooseRecord">record a song in the editor</button>
+  <p class="settingHelp">Choose media, arm record input, and play along to create your chart.</p>
   <button id="chooseBrowse">browse saved songs</button>
   <p class="settingHelp">See every song stored on this device, jump to it, or remove it.</p>
   <button id="closeCreateChoice">cancel</button>
@@ -341,6 +566,10 @@
 <script src="songs/retrynow.js"></script>
 <script src="songs/ghost.js"></script>
 <script src="songs/wonderwall.js"></script>
+<script src="songs/batidao.js"></script>
+<script src="songs/mesmerizer.js"></script>
+<script src="songs/crescent.js"></script>
+<script src="songs/kirrie.js"></script>
 
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="game.js"></script>

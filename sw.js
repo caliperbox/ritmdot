@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ritm-app-shell-v1';
+const CACHE_NAME = 'ritm-app-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',
@@ -46,11 +46,12 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  if (request.headers.has('range')) return;
 
   event.respondWith((async () => {
     try {
       const response = await fetch(request);
-      if (response.ok) {
+      if (response.status === 200) {
         const cache = await caches.open(CACHE_NAME);
         await cache.put(request, response.clone());
       }

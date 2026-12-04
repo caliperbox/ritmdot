@@ -129,11 +129,12 @@ vid.addEventListener('error', () => {
 });
 function startVideo(g, tries = 0) {
   if (G !== g) return;
+  if (!g.s.video && !videoUrls.has(g.s.id)) { g.vok = false; g.frameNow = performance.now(); if (g.state !== 'pause') g.state = 'play'; return }
   if (vLoad && vLoad.busy && tries < 300) {
     $('#ttl').textContent = `${g.s.title} - loading video...`;
     g.timers.push(setTimeout(() => startVideo(g, tries + 1), 100)); return;
   }
-  if (vLoad && vLoad.done) { g.vok = false; g.frameNow = performance.now(); g.state = 'play'; return }
+  if (vLoad && vLoad.done) { g.vok = false; g.frameNow = performance.now(); if (g.state !== 'pause') g.state = 'play'; return }
   vid.pause(); vid.muted = true; vid.volume = cfg.vol; if (g.practice) applyPracticeRate(g);
   try { vid.currentTime = 0 } catch (e) {}
   if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
@@ -151,11 +152,12 @@ function startVideo(g, tries = 0) {
       return;
     }
     if (vLoad && !vLoad.done && tries < 20) { g.timers.push(setTimeout(() => startVideo(g, tries + 1), 250)); return }
-    g.vok = false; g.frameNow = performance.now(); g.state = 'play';
+    g.vok = false; g.frameNow = performance.now(); if (g.state !== 'pause') g.state = 'play';
     console.error('Could not start song video:', error);
   });
 }
-let mode = 'title', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, titleAudioSource = null, calibrationRun = null, calibrationReturn = 'settings', calibrationShort = false, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0, fadeTimer = null;
+let mode = 'loading', sel = null, si = 0, view = S, G = null, an, ctxA, sfxCtx, titleAudioSource = null, calibrationRun = null, calibrationReturn = 'settings', calibrationShort = false, rebind = -1, ang = 0, P = [], shake = 0, pulseV = 0, dt = 16, recording = null, lastUiSfxAt = 0, fadeTimer = null;
+let welcomeStep = 'hello', welcomeExperience = 'new', welcomeDoTutorial = true, welcomeTutorialPending = false;
 const videoUrls = new Map();
 const HOLD_RECORD_MIN = .18;
 let W = innerWidth, H = innerHeight, L = {}, fake = location.protocol === 'file:', bins = new Uint8Array(64), pt, mediaUnlocked = false;
@@ -919,6 +921,319 @@ function spec(t) {
 
 /* ---------- screens ---------- */
 const show = (...ids) => document.querySelectorAll('.screen').forEach(e => e.classList.toggle('on', ids.includes(e.id)));
+const WELCOME_STEPS = ['hello', 'experience', 'confirm', 'calibration', 'tutorialReady', 'speed', 'direction', 'features'];
+function renderWelcome() {
+  const index = WELCOME_STEPS.indexOf(welcomeStep);
+  document.querySelectorAll('.welcomePage').forEach(page => { page.hidden = page.dataset.welcomeStep !== welcomeStep });
+  $('#welcomeProgress').textContent = `${String(index + 1).padStart(2, '0')} / ${String(WELCOME_STEPS.length).padStart(2, '0')}`;
+  $('#welcomeProgressBar').style.width = `${(index + 1) / WELCOME_STEPS.length * 100}%`;
+  $('#welcomeExperienceLabel').textContent = welcomeExperience === 'new' ? 'new to rhythm games' : welcomeExperience === 'some' ? 'played a little' : 'an experienced player';
+  $('#welcomeKeys').textContent = cfg.keys.map(key => key.toUpperCase()).join(' · ');
+  $('#welcomeSpeed').value = cfg.speed;
+  $('#welcomeSpeedValue').textContent = `${cfg.speed.toFixed(2)}×`;
+  document.querySelectorAll('.speedPreview').forEach(preview => {
+    preview.style.setProperty('--speed-duration', `${(2.4 / cfg.speed).toFixed(2)}s`);
+    preview.classList.toggle('down', cfg.down);
+    preview.classList.toggle('up', !cfg.down);
+  });
+  document.querySelectorAll('[data-scroll-direction]').forEach(button => {
+    const active = (button.dataset.scrollDirection === 'down') === cfg.down;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+function setWelcomeStep(step) {
+  welcomeStep = step;
+  renderWelcome();
+  uiSound('select');
+}
+function advanceWelcome() {
+  const next = {
+    hello: 'experience',
+    calibration: welcomeDoTutorial ? 'tutorialReady' : 'speed',
+    speed: 'direction',
+    direction: 'features'
+  }[welcomeStep];
+  if (next) setWelcomeStep(next);
+}
+document.querySelectorAll('[data-welcome-next]').forEach(button => button.addEventListener('click', advanceWelcome));
+document.querySelectorAll('[data-experience]').forEach(button => button.addEventListener('click', () => {
+  welcomeExperience = button.dataset.experience;
+  setWelcomeStep('confirm');
+}));
+document.querySelectorAll('[data-tutorial-choice]').forEach(button => button.addEventListener('click', () => {
+  welcomeDoTutorial = button.dataset.tutorialChoice === 'yes';
+  setWelcomeStep('calibration');
+}));
+$('#welcomeCalibrate').onclick = () => startCalibration(false);
+$('#welcomeCalibrationContinue').onclick = () => {
+  setWelcomeStep(welcomeDoTutorial ? 'tutorialReady' : 'speed');
+};
+$('#welcomeSpeed').oninput = event => {
+  cfg.speed = +event.target.value;
+  save();
+  renderWelcome();
+};
+document.querySelectorAll('[data-scroll-direction]').forEach(button => button.addEventListener('click', () => {
+  cfg.down = button.dataset.scrollDirection === 'down';
+  save();
+  renderWelcome();
+  uiSound('confirm');
+}));
+function startWelcomeTutorial() {
+  const song = S.find(item => item.title.toLowerCase() === 'tutorial');
+  if (!song) {
+    $('#welcomeTutorialError').textContent = 'The tutorial chart is unavailable. Continue to your settings instead.';
+    $('#welcomeTutorialError').hidden = false;
+    $('#welcomeStartTutorial').innerHTML = 'continue to setup <span>↗</span>';
+    $('#welcomeStartTutorial').onclick = () => setWelcomeStep('speed');
+    return;
+  }
+  welcomeTutorialPending = true;
+  setVideo(song);
+  if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
+  vid.muted = true; vid.volume = cfg.vol;
+  vid.play().catch(error => console.error('Could not start tutorial audio:', error));
+  mode = 'wait';
+  wipe(() => {
+    mode = 'game'; B.className = 'game'; show('game');
+    setup(song, 0, null, null);
+  });
+}
+$('#welcomeStartTutorial').onclick = startWelcomeTutorial;
+function buildWelcomeLessons(song) {
+  const chart = variants(song)[0].chart.slice().sort((a, b) => a[0] - b[0]);
+  const beatMs = 60000 / song.bpm, toMs = beat => beat * beatMs + (song.offset || 0);
+  const firstNote = chart[0] ? toMs(chart[0][0]) : 5000;
+  const firstHold = chart.find(note => note[2] > 0);
+  const lastEarlyNote = chart[Math.min(5, chart.length - 1)];
+  const holdAt = firstHold ? toMs(firstHold[0]) : firstNote + 10000;
+  return [
+    { at: 900, title: 'Four lanes. Four keys.', copy: `Each column is a lane. Your keys are ${cfg.keys.map(key => key.toUpperCase()).join(', ')} from left to right. No need to press anything yet; just get your bearings.` },
+    { at: Math.max(1400, firstNote - (APP / cfg.speed + 800)), title: 'Watch the notes travel.', copy: 'The notes move toward the glowing strumline. Let them come to you; the scroll speed only changes how early they appear.' },
+    { at: lastEarlyNote ? toMs(lastEarlyNote[0]) + 400 : firstNote + 3500, title: 'Tap when they meet the line.', copy: 'Press the matching lane key as a note reaches the line. A clean hit builds your combo; timing feedback appears beside the playfield.' },
+    { at: Math.max(firstNote + 5000, holdAt - (APP / cfg.speed + 500)), title: 'Some notes ask you to hold.', copy: 'For a long note, press as it reaches the line and keep the lane held for its tail. Release when the tail passes.' },
+    { at: holdAt + 1800, title: "That's the core loop.", copy: 'Read the lane, meet the note at the line, and keep a hold pressed until it ends. You can change your scroll speed and direction next.', finish: true }
+  ];
+}
+function pauseForWelcomeLesson(g, lesson) {
+  if (G !== g || g.state !== 'play') return;
+  g.state = 'pause';
+  vid.pause();
+  resetVideoClock(g);
+  $('#welcomeLessonStep').textContent = `PAUSE ${String(g.welcomeLessonIndex).padStart(2, '0')}`;
+  $('#welcomeLessonTitle').textContent = lesson.title;
+  $('#welcomeLessonCopy').textContent = lesson.copy;
+  $('#welcomeLessonContinue').innerHTML = lesson.finish ? 'finish intro <span>↗</span>' : 'continue <span>▸</span>';
+  $('#welcomeLesson').hidden = false;
+  uiSound('confirm');
+}
+function finishWelcomeTutorial() {
+  $('#welcomeLesson').hidden = true;
+  if (G) cleanupGame(G);
+  G = null; welcomeTutorialPending = false;
+  vid.pause(); vid.defaultPlaybackRate = 1; vid.playbackRate = 1;
+  mode = 'welcome'; B.className = 'welcome'; show('welcome');
+  setWelcomeStep('speed');
+}
+function continueWelcomeLesson() {
+  const g = G;
+  if (!g || g.state !== 'pause' || $('#welcomeLesson').hidden) return;
+  const lesson = g.welcomeLessons[g.welcomeLessonIndex - 1];
+  if (lesson && lesson.finish) { finishWelcomeTutorial(); return }
+  $('#welcomeLesson').hidden = true;
+  g.resuming = true;
+  const sequence = ['3', '2', '1', 'GO'], el = $('#count');
+  let index = 0;
+  const step = () => {
+    if (G !== g || !g.resuming) return;
+    el.textContent = sequence[index]; el.className = ''; void el.offsetWidth;
+    el.className = 'n' + (sequence[index] === 'GO' ? ' go' : '');
+    if (++index < sequence.length) { g.timers.push(setTimeout(step, 620)); return }
+    g.timers.push(setTimeout(() => {
+      if (G !== g || !g.resuming) return;
+      el.textContent = ''; el.className = '';
+      const resume = () => {
+        if (G !== g || !g.resuming) return;
+        resetVideoClock(g); g.frameNow = performance.now(); g.state = 'play'; g.resuming = false;
+      };
+      if (!g.vok) { resume(); return }
+      vid.play().then(resume).catch(error => {
+        if (G !== g || !g.resuming) return;
+        console.error('Could not resume tutorial audio:', error);
+        g.resuming = false; g.state = 'pause';
+        $('#welcomeLessonCopy').textContent = 'The audio could not resume. Check your browser audio permission, then try again.';
+        $('#welcomeLessonContinue').innerHTML = 'try again <span>↻</span>';
+        $('#welcomeLesson').hidden = false;
+      });
+    }, 420));
+  };
+  step();
+}
+$('#welcomeLessonContinue').onclick = continueWelcomeLesson;
+$('#welcomeLessonSkip').onclick = finishWelcomeTutorial;
+$('#welcomeFinish').onclick = () => {
+  localStorage.ritmWelcomeV1 = '1';
+  mode = 'transition';
+  wipe(() => {
+    mode = 'title'; B.className = 'title'; show('title'); startTitleAudio();
+  });
+};
+function startFirstSession() {
+  if (localStorage.ritmWelcomeV1 === '1') return false;
+  if (rawCfg || Object.keys(best).length || localStorage.ritmMpBoard) {
+    localStorage.ritmWelcomeV1 = '1';
+    return false;
+  }
+  mode = 'welcome'; B.className = 'welcome'; show('welcome'); renderWelcome();
+  return true;
+}
+const warmedStartupMedia = [];
+function setLoadingProgress(done, total, status, detail) {
+  const percent = total ? Math.round(done / total * 100) : 0;
+  $('#loadCount').textContent = `${done} / ${total}`;
+  $('#loadProgress').setAttribute('aria-valuenow', String(percent));
+  $('#loadProgressBar').style.transform = `scaleX(${percent / 100})`;
+  $('#loadStatus').textContent = status;
+  $('#loadDetail').textContent = detail;
+}
+function warmMedia(media, sources) {
+  return new Promise(resolve => {
+    let sourceIndex = -1, timeoutId, settled = false;
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      media.removeEventListener('canplaythrough', onReady);
+      media.removeEventListener('error', onError);
+    };
+    const finish = ready => {
+      if (settled) return;
+      settled = true; cleanup();
+      if (ready) { media.pause(); warmedStartupMedia.push(media) }
+      resolve(ready);
+    };
+    const loadNext = () => {
+      clearTimeout(timeoutId);
+      sourceIndex++;
+      if (sourceIndex >= sources.length) { finish(false); return }
+      try {
+        media.src = sources[sourceIndex];
+        media.load();
+      } catch (error) {
+        console.error(`Could not preload media "${sources[sourceIndex]}":`, error);
+        loadNext();
+        return;
+      }
+      timeoutId = setTimeout(() => {
+        if (sourceIndex + 1 < sources.length) loadNext();
+        else finish(false);
+      }, 20000);
+    };
+    const onReady = () => finish(true);
+    const onError = () => loadNext();
+    media.preload = 'auto';
+    media.addEventListener('canplaythrough', onReady);
+    media.addEventListener('error', onError);
+    if (media.readyState >= 4) { finish(true); return }
+    loadNext();
+  });
+}
+function createStartupMediaTask(label, sources, audioOnly) {
+  const media = audioOnly ? new Audio() : document.createElement('video');
+  media.muted = true;
+  if (!audioOnly) media.playsInline = true;
+  return { label, run: () => warmMedia(media, sources) };
+}
+function startupError(error) {
+  console.error('Could not complete startup loading:', error);
+  $('#loadStatus').textContent = 'Startup could not finish.';
+  $('#loadDetail').textContent = 'Check your connection or local media files, then retry.';
+  $('#loadRetry').hidden = false;
+  $('#loadContinue').hidden = false;
+}
+function enterAfterStartup() {
+  $('#loadRetry').hidden = true;
+  $('#loadContinue').hidden = true;
+  if (!startFirstSession()) {
+    mode = 'title'; B.className = 'title'; show('title'); startTitleAudio();
+  }
+}
+async function initializeStartup() {
+  mode = 'loading'; B.className = 'loading'; show('loading');
+  $('#loadRetry').hidden = true;
+  $('#loadContinue').hidden = true;
+  $('#loading').classList.remove('loadingComplete');
+  setLoadingProgress(0, 1, 'Loading your library and audio…', 'Reading saved charts and backgrounds');
+  await Promise.all([loadSavedSongs(), bgReady]);
+
+  const tasks = [
+    { label: 'title music', run: () => warmMedia(titleAudio, [titleAudio.currentSrc || titleAudio.src]) },
+    { label: 'results sound', run: () => warmMedia(victoryAudio, [victoryAudio.currentSrc || victoryAudio.src]) }
+  ];
+  const seenMedia = new Set();
+  let remoteCount = 0;
+  for (const song of S) {
+    const customSource = videoUrls.get(song.id);
+    if (!customSource && !song.video) continue;
+    if (!customSource && isLink(song.video)) { remoteCount++; continue }
+    const sourceKey = (customSource || song.video).toLowerCase();
+    if (seenMedia.has(sourceKey)) continue;
+    seenMedia.add(sourceKey);
+    tasks.push(createStartupMediaTask(
+      `${song.title} audio`,
+      customSource ? [customSource] : videoNames(song),
+      AUDIO_EXT.test(song.video)
+    ));
+  }
+  tasks.push({
+    label: 'display fonts',
+    run: async () => {
+      if (!document.fonts || !document.fonts.ready) return true;
+      let timeoutId;
+      const ready = await Promise.race([
+        document.fonts.ready.then(() => true),
+        new Promise(resolve => { timeoutId = setTimeout(() => resolve(false), 8000) })
+      ]);
+      clearTimeout(timeoutId);
+      return ready;
+    }
+  });
+
+  let nextTask = 0, completed = 0;
+  const failures = [];
+  const update = label => setLoadingProgress(completed, tasks.length, 'Preparing audio and visuals…', label);
+  update(`0 local audio files ready · ${tasks.length} startup assets`);
+  if (remoteCount) $('#loadRemoteNote').textContent = `${remoteCount} online track${remoteCount === 1 ? '' : 's'} will load when selected.`;
+  else $('#loadRemoteNote').textContent = 'All local tracks are being checked for playback readiness.';
+  const worker = async () => {
+    while (nextTask < tasks.length) {
+      const task = tasks[nextTask++];
+      update(`Loading ${task.label}`);
+      let ready = false;
+      try { ready = await task.run() }
+      catch (error) { console.error(`Could not preload ${task.label}:`, error) }
+      completed++;
+      if (!ready) failures.push(task.label);
+      update(`${completed} of ${tasks.length} startup assets checked`);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, tasks.length) }, worker));
+  $('#loading').classList.add('loadingComplete');
+  setLoadingProgress(
+    tasks.length,
+    tasks.length,
+    failures.length ? `${tasks.length - failures.length} ready · ${failures.length} could not preload.` : 'Everything is ready.',
+    failures.length ? `Unavailable: ${failures.slice(0, 3).join(', ')}${failures.length > 3 ? '…' : ''}. These assets will retry when selected.` : 'Local audio, saved charts, and display assets are ready.'
+  );
+  if (failures.length) {
+    $('#loadRetry').hidden = false;
+    $('#loadContinue').hidden = false;
+    return;
+  }
+  await new Promise(resolve => setTimeout(resolve, 450));
+  enterAfterStartup();
+}
+$('#loadRetry').onclick = () => initializeStartup().catch(startupError);
+$('#loadContinue').onclick = enterAfterStartup;
 function wipe(fn) { const w = $('#wipe'); w.className = 'in'; setTimeout(() => { fn(); w.className = 'out' }, 520); setTimeout(() => w.className = '', 1100) }
 function enterMainMenu() {
   if (mode !== 'title') return;
@@ -967,11 +1282,12 @@ function pick(i) {
   const playLabel = mp.role === 'guest'
     ? (mp.requestedSong && mp.requestedSong.id === sel.id ? 'request sent' : 'request')
     : 'play';
-  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM — ${variationNoteCount(sel)} notes</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">${playLabel} <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
+  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM — ${variationNoteCount(sel)} notes</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">${playLabel} <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${sel.local ? '<button class="var" id="editSelectedSong">edit chart</button>' : ''}${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
   $('#play').onclick = play;
   const prBtn = $('#practiceBtn'); if (prBtn) prBtn.onclick = playPractice;
   $('#shufflePick').onclick = shufflePlay;
-  $('#info').querySelectorAll('.var:not(#shufflePick)').forEach(btn => btn.onclick = () => {
+  const editBtn = $('#editSelectedSong'); if (editBtn) editBtn.onclick = () => openChartEditor(sel);
+  $('#info').querySelectorAll('.var[data-v]').forEach(btn => btn.onclick = () => {
     const n = btn.dataset.v; cfg.vars[sel.id] = +n; save(); syncVtag(); pick(si);
     const again = $(`#info .var[data-v="${n}"]`); if (again) again.focus();
   });
@@ -981,6 +1297,17 @@ function preview() {
   if (mode !== 'home') return;
   if (!sel) { hideHomeBg(); return }
   const previewSong = sel;
+  if (!sel.video && !videoUrls.has(sel.id)) {
+    vLoad = null;
+    vid.pause();
+    vid.onloadedmetadata = null;
+    vid.onerror = null;
+    if (activeBlobUrl) { URL.revokeObjectURL(activeBlobUrl); activeBlobUrl = null }
+    vid.removeAttribute('src');
+    vid.load();
+    hideHomeBg();
+    return;
+  }
   setVideo(sel, detail => {
     if (mode !== 'home' || sel !== previewSong) return;
     showHomeBg(false);
@@ -1099,6 +1426,32 @@ async function unzip(buf) {
   return out;
 }
 const textOf = u8 => new TextDecoder().decode(u8);
+function ritmChartData(data, base) {
+  if (!data || !['ritm-chart', 'ritm'].includes(data.format) || data.version !== 1) {
+    throw new Error('That is not a supported Ritm chart file.');
+  }
+  const song = data.song || data, bpm = Number(song.bpm), rawVars = song.variations || [{ name: 'Main', chart: song.chart }];
+  if (!Number.isFinite(bpm) || bpm < 1 || bpm > 400 || !Array.isArray(rawVars) || !rawVars.length) {
+    throw new Error('The Ritm chart has invalid song metadata or no variations.');
+  }
+  const vars = rawVars.map((v, i) => {
+    if (!v || !Array.isArray(v.chart)) throw new Error(`Variation ${i + 1} has no chart data.`);
+    const notes = v.chart.map(n => {
+      if (!Array.isArray(n) || !Number.isFinite(+n[0]) || +n[0] < 0 || !Number.isInteger(+n[1]) || +n[1] < 0 || +n[1] > 3 || !Number.isFinite(+(n[2] || 0)) || +(n[2] || 0) < 0) {
+        throw new Error(`Variation ${i + 1} contains an invalid note.`);
+      }
+      return [+n[0] * 60000 / bpm, +n[1], +(n[2] || 0) * 60000 / bpm];
+    });
+    return { name: cleanText(v.name) || `Variation ${i + 1}`, notes };
+  });
+  return {
+    format: 'ritm',
+    title: cleanText(song.title) || base, artist: cleanText(song.artist) || '', bpm,
+    offset: Number.isFinite(+song.offset) ? +song.offset : 0,
+    video: typeof song.video === 'string' ? song.video : '',
+    sets: { 'Ritm chart': vars }
+  };
+}
 function vsliceSets(chart, meta, base) {
   const sets = {}, all = chart.notes || {};
   for (const diff of Object.keys(all)) {
@@ -1161,6 +1514,7 @@ async function osuResult(maps, base, zip, names) {
 }
 async function parseChartFile(file) {
   const ext = file.name.split('.').pop().toLowerCase(), base = file.name.replace(/\.[^.]+$/, '');
+  if (ext === 'ritm') return ritmChartData(JSON.parse(textOf(await file.arrayBuffer())), base);
   if (ext === 'json') {
     const json = JSON.parse(textOf(await file.arrayBuffer()));
     if (json.notes && !Array.isArray(json.notes) && typeof json.notes === 'object') return vsliceSets(json, null, base.replace(/-chart.*$/i, ''));
@@ -1188,7 +1542,7 @@ async function parseChartFile(file) {
     }
     return res;
   }
-  throw new Error('Unsupported file type. Use .fnfc, .json, .osu or .osz.');
+  throw new Error('Unsupported file type. Use .ritm, .fnfc, .json, .osu or .osz.');
 }
 function toBeats(notes, bpm) {
   const k = bpm / 60000, last = [-1e9, -1e9, -1e9, -1e9], out = [];
@@ -1283,7 +1637,7 @@ function renderLibrary() {
   const el = $('#libList'); if (!el) return;
   const mine = S.filter(s => s.local);
   el.innerHTML = mine.length
-    ? mine.map(s => '<div class="libRow" data-id="' + s.id + '"><div><strong>' + s.title + '</strong><small>' + s.artist + ' \u00b7 ' + s.bpm + ' BPM' + (variants(s).length > 1 ? ' \u00b7 ' + variants(s).length + ' variations' : '') + '</small></div><div class="libBtns"><button type="button" class="var" data-act="show">show</button><button type="button" class="var" data-act="del">remove</button></div></div>').join('')
+    ? mine.map(s => '<div class="libRow" data-id="' + s.id + '"><div><strong>' + s.title + '</strong><small>' + s.artist + ' \u00b7 ' + s.bpm + ' BPM' + (variants(s).length > 1 ? ' \u00b7 ' + variants(s).length + ' variations' : '') + '</small></div><div class="libBtns"><button type="button" class="var" data-act="edit">edit</button><button type="button" class="var" data-act="show">show</button><button type="button" class="var" data-act="del">remove</button></div></div>').join('')
     : '<p class="recordHint">Nothing saved yet. Imported, recorded and party-received songs appear here and stay on this device.</p>';
 }
 function openLibrary() { renderLibrary(); $('#libraryModal').classList.add('on') }
@@ -1294,6 +1648,7 @@ $('#libList').onclick = e => {
   const id = row.dataset.id;
   if (b.dataset.act === 'del') { removeSong(id); return }
   const song = S.find(x => x.id === id); if (!song) return;
+  if (b.dataset.act === 'edit') { closeLibrary(); openChartEditor(song); return }
   closeLibrary(); $('#q').value = ''; renderList();
   const i = view.indexOf(song); if (i >= 0) pick(i);
 };
@@ -1339,6 +1694,7 @@ $('#impFile').onchange = async () => {
   try {
     const d = importData = await parseChartFile(file), names = Object.keys(d.sets);
     $('#impTitle').value = cleanText(d.title) || 'Imported song'; $('#impArtist').value = cleanText(d.artist) || 'Unknown artist'; $('#impBpm').value = Math.round(d.bpm * 100) / 100;
+    $('#impLink').value = isLink(d.video) ? d.video : '';
     $('#impDiff').innerHTML = names.map((name, i) => `<option value="${i}">${cleanText(name)}</option>`).join('');
     $('#impDiff').value = String(Math.max(0, names.indexOf(['hard', 'normal', 'default'].find(x => names.includes(x)) || names[0])));
     if (d.audio) {
@@ -1373,7 +1729,12 @@ $('#runImport').onclick = () => {
   if (link && !hasLink) return err('The video link must start with http:// or https://');
   if (!media && !hasLink) return err('Choose the song audio/video file or paste a video link.');
   const names = Object.keys(d.sets), set = d.sets[names[+$('#impDiff').value]] || d.sets[names[0]];
-  const variations = set.map(v => ({ name: v.name, chart: toBeats(v.notes, bpm) })).filter(v => v.chart.length);
+  const variations = set.map(v => ({
+    name: v.name,
+    chart: d.format === 'ritm'
+      ? v.notes.map(([t, lane, len]) => [+(t * bpm / 60000).toFixed(3), lane, +(len * bpm / 60000).toFixed(3)])
+      : toBeats(v.notes, bpm)
+  })).filter(v => v.chart.length);
   if (!variations.length) return err('No playable notes were found in that chart.');
   const usingEmbedded = !!(media && d.audio && media === d.audio && !hasLink);
   let url = null;
@@ -1384,7 +1745,7 @@ $('#runImport').onclick = () => {
     url = URL.createObjectURL(media);
   }
   const id = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'song'}-${Date.now()}`;
-  const song = { id, title, artist, bpm, offset: 0, difficulty: rateChart(variations[0].chart, bpm), preview: 0, video: hasLink ? link : media.name, color: C[S.length % 4] };
+  const song = { id, title, artist, bpm, offset: Number.isFinite(d.offset) ? d.offset : 0, difficulty: rateChart(variations[0].chart, bpm), preview: 0, video: hasLink ? link : media.name, color: C[S.length % 4] };
   if (variations.length > 1) song.variations = variations; else song.chart = variations[0].chart;
   if (url) videoUrls.set(id, url);
   persistSong(song, media || null);
@@ -1409,7 +1770,8 @@ function closeCreateChoice() { $('#createChoice').classList.remove('on') }
 $('#createSong').onclick = openCreateChoice;
 $('#closeCreateChoice').onclick = closeCreateChoice;
 $('#chooseImport').onclick = () => { closeCreateChoice(); openImporter() };
-$('#chooseRecord').onclick = () => { closeCreateChoice(); openRecorder() };
+$('#chooseEditor').onclick = () => { closeCreateChoice(); openChartEditor() };
+$('#chooseRecord').onclick = () => { closeCreateChoice(); openChartEditor(null, true) };
 $('#chooseBrowse').onclick = () => { closeCreateChoice(); openLibrary() };
 $('#startRecord').onclick = () => {
   const file = $('#songVideo').files[0], bpm = Number($('#songBpm').value);
@@ -1573,6 +1935,897 @@ $('#playRecorded').onclick = () => {
   $('#q').value = ''; renderList(); pick(S.indexOf(song)); play();
 };
 
+/* ---------- chart editor ---------- */
+let edTest = false, edTaps = [], edTestReturnT = 0;
+const ED_DIVS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64], ED_MIN_HOLD = .05, ED_PITCH = [523, 659, 784, 988];
+const edCv = $('#edCv'), edCtx = edCv.getContext('2d'), edRecPress = new Map();
+const edTimeEl = $('#edTime'), edSeekEl = $('#edSeek');
+const ed = {
+  open: false, orig: null, isNew: true, copy: false,
+  m: { title: '', artist: '', bpm: 120, offset: 0, difficulty: 3, preview: 0, color: '#ff4a1c', video: '', link: '' },
+  vars: [{ name: 'Main', notes: [], maxD: 0 }], vi: 0, tool: 'select', div: 4, zoom: .32, t: 0, playing: false, rate: 1,
+  metro: false, tick: true, rec: false, recSnap: true, ghost: true, waveOn: true, wave: null, waveToken: 0,
+  sel: new Set(), hist: [], hi: -1, dirty: false, down: true, vok: false, mediaDur: 0, dur: 60000,
+  est: undefined, estAt: 0, drag: null, mx: -1, my: -1, clip: null, mediaMode: 'keep', mediaFile: null, pendingUrl: null, mediaBlob: null,
+  w: 800, h: 600, x0: 0, lw: 80, lineY: 400, flash: [0, 0, 0, 0], ver: 0, unsorted: false, mini: null, miniVer: -1, miniAt: 0, miniKey: '',
+  saving: false, lastTime: '', exitAt: 0, seekDrag: false
+};
+const edBeatMs = () => 60000 / ed.m.bpm;
+const edT = b => b * edBeatMs() + ed.m.offset;
+const edB = t => (t - ed.m.offset) / edBeatMs();
+const edCur = () => ed.vars[ed.vi];
+const edRound = x => Math.round(x * 10000) / 10000;
+const edStep = () => ed.div ? 1 / ed.div : .0625;
+const edDir = () => ed.down ? -1 : 1;
+const edY = t => ed.lineY + edDir() * (t - ed.t) * ed.zoom;
+const edTimeAtY = y => ed.t + edDir() * (y - ed.lineY) / ed.zoom;
+const edLaneAt = x => { const l = Math.floor((x - ed.x0) / ed.lw); return x >= ed.x0 && l >= 0 && l < 4 ? l : -1 };
+function edSnapB(b) { return ed.div ? edRound(Math.max(0, Math.round(b * ed.div) / ed.div)) : edRound(Math.max(0, b)) }
+function edUpper(notes, b) { let lo = 0, hi = notes.length; while (lo < hi) { const m = (lo + hi) >> 1; if (notes[m].b <= b) lo = m + 1; else hi = m } return lo }
+function edEsc(s) { return String(s).replace(/[<>&"']/g, '') }
+function edFmt(ms) { const neg = ms < 0; ms = Math.abs(ms); const m = Math.floor(ms / 60000), s = ms / 1000 - m * 60; return (neg ? '-' : '') + m + ':' + (s < 10 ? '0' : '') + s.toFixed(1) }
+function edFmtP(ms) { const neg = ms < 0; ms = Math.abs(ms); const m = Math.floor(ms / 60000), s = (ms - m * 60000) / 1000; return (neg ? '-' : '') + m + ':' + (s < 10 ? '0' : '') + s.toFixed(3) }
+function edMsg(text, err) { const el = $('#edStatus'); el.textContent = text || ''; el.classList.toggle('err', !!err) }
+function edBeep(f, level, dur) {
+  if (!sfxCtx) return;
+  if (sfxCtx.state === 'suspended') sfxCtx.resume().catch(() => {});
+  const now = sfxCtx.currentTime, o = sfxCtx.createOscillator(), g = sfxCtx.createGain();
+  o.type = 'triangle'; o.frequency.setValueAtTime(f, now);
+  g.gain.setValueAtTime(.0001, now); g.gain.exponentialRampToValueAtTime(level, now + .002); g.gain.exponentialRampToValueAtTime(.0001, now + dur);
+  o.connect(g); g.connect(sfxCtx.destination); o.onended = () => { o.disconnect(); g.disconnect() };
+  o.start(now); o.stop(now + dur + .01);
+}
+
+/* ----- data helpers ----- */
+function edSortVar(v) {
+  const sel = ed.sel;
+  v.notes.sort((a, b) => a.b - b.b || a.l - b.l || (sel.has(b) ? 1 : 0) - (sel.has(a) ? 1 : 0));
+  const last = [null, null, null, null], out = []; let maxD = 0;
+  for (const x of v.notes) {
+    const p = last[x.l];
+    if (p) {
+      if (x.b - p.b < .001) { ed.sel.delete(x); continue }
+      if (p.d > 0 && p.b + p.d > x.b - 1e-6) { p.d = edRound(x.b - p.b); if (p.d < ED_MIN_HOLD) p.d = 0 }
+    }
+    last[x.l] = x; out.push(x); if (x.d > maxD) maxD = x.d;
+  }
+  v.notes = out; v.maxD = maxD;
+}
+function edTouch() { edSortVar(edCur()); ed.unsorted = false; ed.ver++ }
+function edTouchAll() { for (const v of ed.vars) edSortVar(v); ed.unsorted = false; ed.ver++ }
+function edRecalcDur() {
+  let end = 0;
+  for (const v of ed.vars) for (const n of v.notes) { const t = edT(n.b + n.d); if (t > end) end = t }
+  ed.dur = Math.max(ed.mediaDur || 0, end + 3000, 10000);
+}
+function edSnapshot() {
+  return JSON.stringify({ bpm: ed.m.bpm, offset: ed.m.offset, vi: ed.vi, vars: ed.vars.map(v => ({ name: v.name, n: v.notes.map(n => [n.b, n.l, n.d]) })) });
+}
+function edCommit() {
+  const s = edSnapshot();
+  ed.ver++;
+  ed.hist.length = ed.hi + 1;
+  if (ed.hist[ed.hi] !== s) {
+    ed.hist.push(s); if (ed.hist.length > 80) ed.hist.shift();
+    ed.hi = ed.hist.length - 1;
+    ed.dirty = true;
+  }
+  edRecalcDur(); edSyncAll();
+}
+function edRestore(s) {
+  const o = JSON.parse(s);
+  ed.m.bpm = o.bpm; ed.m.offset = o.offset;
+  ed.vars = o.vars.map(v => ({ name: v.name, notes: v.n.map(a => ({ b: a[0], l: a[1], d: a[2] })), maxD: 0 }));
+  ed.vi = Math.max(0, Math.min(o.vi, ed.vars.length - 1));
+  ed.sel.clear(); edTouchAll(); edRecalcDur(); edSyncFields(); edSyncAll();
+}
+function edUndo() { if (ed.hi > 0) { ed.hi--; edRestore(ed.hist[ed.hi]); ed.dirty = true; edSyncAll() } }
+function edRedo() { if (ed.hi < ed.hist.length - 1) { ed.hi++; edRestore(ed.hist[ed.hi]); ed.dirty = true; edSyncAll() } }
+
+/* ----- ui sync ----- */
+function edSyncSel() {
+  const n = ed.sel.size;
+  $('#edSelInfo').textContent = n ? '(' + n + ')' : '';
+  document.querySelectorAll('.edNeedSel').forEach(b => { b.disabled = !n });
+  $('#edPaste').disabled = !ed.clip;
+}
+function edSyncVars() {
+  $('#edVarSel').innerHTML = ed.vars.map((v, i) => '<option value="' + i + '"' + (i === ed.vi ? ' selected' : '') + '>' + edEsc(v.name) + ' (' + v.notes.length + ')</option>').join('');
+  if (document.activeElement !== $('#edVarName')) $('#edVarName').value = edCur().name;
+  $('#edVarDel').disabled = ed.vars.length < 2;
+}
+function edSyncStats() {
+  const notes = edCur().notes; let holds = 0, first = Infinity, last = 0;
+  for (const n of notes) { if (n.d > 0) holds++; const t = edT(n.b); if (t < first) first = t; const e = edT(n.b + n.d); if (e > last) last = e }
+  const span = notes.length > 1 ? Math.max(1, (last - first) / 1000) : 1;
+  $('#edStats').textContent = notes.length + ' notes (' + holds + ' holds) - ' + (notes.length / span).toFixed(1) + ' notes/s - ' + ed.vars.length + ' variation' + (ed.vars.length === 1 ? '' : 's');
+}
+function edSyncAll() {
+  $('#edUndo').disabled = ed.hi <= 0; $('#edRedo').disabled = ed.hi >= ed.hist.length - 1;
+  $('#edDirty').textContent = ed.dirty ? ' unsaved' : '';
+  $('#edTitleLbl').textContent = ed.m.title || 'Untitled';
+  edSyncVars(); edSyncSel(); edSyncStats();
+}
+function edSyncFields() {
+  const m = ed.m;
+  $('#edTitle').value = m.title; $('#edArtist').value = m.artist; $('#edBpm').value = m.bpm; $('#edOffset').value = m.offset;
+  $('#edDiff').value = m.difficulty; $('#edPreview').value = m.preview; $('#edColor').value = m.color; $('#edLink').value = m.link || '';
+  edSyncMediaInfo();
+}
+function edSyncMediaInfo() {
+  $('#edMediaInfo').textContent = ed.m.video
+    ? 'Using: ' + ed.m.video + (ed.vok ? ' (' + edFmt(ed.mediaDur) + ')' : ' (loading...)') + (ed.wave ? ' - waveform ready' : '')
+    : 'No audio yet. Choose a file or paste a link. You can still chart without audio.';
+}
+function edSyncToggles() {
+  document.querySelectorAll('#edTools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === ed.tool));
+  $('#edPlay').textContent = ed.playing ? 'pause' : 'play';
+  $('#edRec').classList.toggle('on', ed.rec); $('#edMetro').classList.toggle('on', ed.metro); $('#edTick').classList.toggle('on', ed.tick);
+  $('#edGhost').checked = ed.ghost; $('#edRecSnap').checked = ed.recSnap; $('#edWaveBtn').textContent = 'waveform: ' + (ed.waveOn ? 'on' : 'off');
+  $('#edDir').textContent = ed.down ? 'downscroll' : 'upscroll'; $('#edSnap').value = String(ed.div); $('#edRate').value = String(ed.rate); $('#edRateLabel').textContent = `${ed.rate.toFixed(2)}×`;
+}
+
+/* ----- media ----- */
+function edTempSong() {
+  return { id: '__ed', title: ed.m.title, artist: ed.m.artist, bpm: ed.m.bpm, offset: ed.m.offset, difficulty: ed.m.difficulty, preview: ed.m.preview, video: ed.m.video || '', color: ed.m.color };
+}
+function edOnMeta() {
+  if (!ed.open) return;
+  ed.vok = true; ed.mediaDur = Number.isFinite(vid.duration) ? vid.duration * 1000 : 0;
+  vid.classList.toggle('audioOnly', AUDIO_EXT.test(ed.m.video || '') || vid.videoWidth === 0);
+  try { vid.currentTime = (ed.t + audioOutputDelay(ctxA || sfxCtx)) / 1000 } catch (e) {}
+  edRecalcDur(); edSyncMediaInfo(); edMsg('Media ready.');
+}
+function edLoadMedia() {
+  ed.vok = false; ed.mediaDur = 0; ed.wave = null; ed.waveToken++;
+  vid.pause(); vid.classList.remove('audioOnly'); vid.onended = null; vid.onerror = null;
+  const has = videoUrls.has('__ed') || !!ed.m.video;
+  if (!has) { vid.onloadedmetadata = null; edSyncMediaInfo(); edMsg('No audio loaded. Pick a song file in the song panel.'); return }
+  vLoad = null;
+  vid.onloadedmetadata = edOnMeta;
+  setVideo(edTempSong(), detail => { ed.vok = false; edMsg('Media could not load: ' + detail, true) });
+  vid.loop = false; vid.muted = false; vid.volume = cfg.vol; vid.playbackRate = ed.rate;
+  try { vid.preservesPitch = true } catch (e) {}
+  if (vid.readyState >= 1) edOnMeta();
+  edSyncMediaInfo();
+  edLoadWave(ed.waveToken);
+}
+async function edLoadWave(token) {
+  try {
+    let url = videoUrls.get('__ed');
+    if (!url) { if (!ed.m.video) return; url = videoNames(edTempSong())[0] }
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = await r.arrayBuffer();
+    if (ed.waveToken !== token || !ed.open || buf.byteLength > 160e6) return;
+    const AC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!AC) return;
+    const ab = await new AC(1, 44100, 22050).decodeAudioData(buf);
+    if (ed.waveToken !== token || !ed.open) return;
+    const chs = []; for (let i = 0; i < ab.numberOfChannels; i++) chs.push(ab.getChannelData(i));
+    const spb = Math.max(1, Math.floor(ab.sampleRate / 100)), n = Math.ceil(ab.length / spb), peaks = new Float32Array(n);
+    let mx = 0;
+    for (let i = 0; i < n; i++) {
+      let m = 0; const e = Math.min(ab.length, (i + 1) * spb);
+      for (const ch of chs) for (let j = i * spb; j < e; j += 3) { const v = Math.abs(ch[j]); if (v > m) m = v }
+      peaks[i] = m; if (m > mx) mx = m;
+    }
+    if (mx > 0) for (let i = 0; i < n; i++) peaks[i] = Math.sqrt(peaks[i] / mx);
+    ed.wave = { peaks: peaks, step: spb / ab.sampleRate * 1000 };
+    edSyncMediaInfo();
+  } catch (error) { console.error('Could not build waveform:', error) }
+}
+function edSetMediaFile(f) {
+  edPause();
+  if (ed.pendingUrl && !S.some(s => videoUrls.get(s.id) === ed.pendingUrl)) URL.revokeObjectURL(ed.pendingUrl);
+  ed.pendingUrl = URL.createObjectURL(f); ed.mediaFile = f; ed.mediaMode = 'file'; ed.mediaBlob = null;
+  ed.m.video = f.name; ed.m.link = ''; $('#edLink').value = '';
+  videoUrls.set('__ed', ed.pendingUrl); ed.dirty = true;
+  edLoadMedia(); edSyncAll();
+}
+async function edMediaBlob() {
+  if (ed.mediaBlob) return ed.mediaBlob;
+  try {
+    let url = videoUrls.get('__ed');
+    if (!url) { if (!ed.m.video) return null; url = videoNames(edTempSong())[0] }
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    const name = ed.mediaFile ? ed.mediaFile.name : (String(ed.m.video).split(/[\\/]/).pop().split(/[?#]/)[0] || 'audio.mp3');
+    ed.mediaBlob = { blob: blob, name: name };
+    return ed.mediaBlob;
+  } catch (error) { console.error('Could not read media for export:', error); return null }
+}
+
+/* ----- selection operations ----- */
+function edSelectAll() { ed.sel = new Set(edCur().notes); edSyncSel() }
+function edDelSel() { if (!ed.sel.size) return; const v = edCur(); v.notes = v.notes.filter(n => !ed.sel.has(n)); ed.sel.clear(); edTouch(); edCommit() }
+function edMirror() { if (!ed.sel.size) return; for (const n of ed.sel) n.l = 3 - n.l; edTouch(); edCommit() }
+function edReverse() {
+  if (!ed.sel.size) return;
+  let mn = Infinity, mx = 0;
+  for (const n of ed.sel) { if (n.b < mn) mn = n.b; if (n.b + n.d > mx) mx = n.b + n.d }
+  for (const n of ed.sel) n.b = edRound(mn + mx - (n.b + n.d));
+  edTouch(); edCommit();
+}
+function edQuant() {
+  if (!ed.sel.size) return;
+  for (const n of ed.sel) {
+    const e = n.b + n.d; n.b = edSnapB(n.b);
+    if (n.d > 0) { n.d = edRound(edSnapB(e) - n.b); if (n.d < ED_MIN_HOLD) n.d = 0 }
+  }
+  edTouch(); edCommit();
+}
+function edToTaps() { if (!ed.sel.size) return; for (const n of ed.sel) n.d = 0; edTouch(); edCommit() }
+function edHoldApply() {
+  if (!ed.sel.size) return;
+  const len = Math.max(0, +$('#edHoldLen').value || 0);
+  for (const n of ed.sel) n.d = len >= ED_MIN_HOLD ? edRound(len) : 0;
+  edTouch(); edCommit();
+}
+function edNudge(sgn) {
+  if (!ed.sel.size) return;
+  let mn = Infinity; for (const n of ed.sel) if (n.b < mn) mn = n.b;
+  let d = sgn * edStep(); if (mn + d < 0) d = -mn;
+  for (const n of ed.sel) n.b = edRound(n.b + d);
+  edTouch(); edCommit();
+}
+function edShiftLane(dl) {
+  if (!ed.sel.size) return;
+  for (const n of ed.sel) if (n.l + dl < 0 || n.l + dl > 3) return;
+  for (const n of ed.sel) n.l += dl;
+  edTouch(); edCommit();
+}
+function edCopy() {
+  if (!ed.sel.size) return;
+  const arr = [...ed.sel]; let mn = Infinity; for (const n of arr) if (n.b < mn) mn = n.b;
+  ed.clip = arr.map(n => ({ db: n.b - mn, l: n.l, d: n.d }));
+  edSyncSel(); edMsg(arr.length + ' note' + (arr.length === 1 ? '' : 's') + ' copied.');
+}
+function edCut() { if (!ed.sel.size) return; edCopy(); edDelSel() }
+function edPaste() {
+  if (!ed.clip || !ed.clip.length) return;
+  const base = edSnapB(edB(ed.t)), v = edCur(), fresh = [];
+  for (const c of ed.clip) { const n = { b: edRound(base + c.db), l: c.l, d: c.d }; v.notes.push(n); fresh.push(n) }
+  ed.sel = new Set(fresh); edTouch(); edCommit();
+  edMsg(fresh.length + ' note' + (fresh.length === 1 ? '' : 's') + ' pasted at the playhead.');
+}
+function edPlaceCursor(l) {
+  const b = edSnapB(edB(ed.t)), v = edCur();
+  const ex = v.notes.find(n => n.l === l && Math.abs(n.b - b) < 1e-3);
+  if (ex) { v.notes.splice(v.notes.indexOf(ex), 1); ed.sel.delete(ex) }
+  else { const n = { b: b, l: l, d: 0 }; v.notes.push(n); ed.sel.clear(); ed.sel.add(n) }
+  ed.flash[l] = 1; edBeep(ED_PITCH[l], .12, .05); edTouch(); edCommit();
+}
+function edSetBpm(v) {
+  if (!(v >= 1 && v <= 400)) { $('#edBpm').value = ed.m.bpm; return }
+  const old = ed.m.bpm; if (v === old) return;
+  if ($('#edRetime').checked) { const f = v / old; for (const vr of ed.vars) for (const n of vr.notes) { n.b = edRound(n.b * f); n.d = edRound(n.d * f) } }
+  ed.m.bpm = v; $('#edBpm').value = v; edTouchAll(); edCommit();
+}
+function edSetOffset(v) {
+  v = Math.round(v * 10) / 10;
+  if (!Number.isFinite(v)) { $('#edOffset').value = ed.m.offset; return }
+  const old = ed.m.offset; if (v === old) return;
+  if ($('#edRetime').checked) { const bm = edBeatMs(); for (const vr of ed.vars) for (const n of vr.notes) n.b = edRound(Math.max(0, n.b + (old - v) / bm)) }
+  ed.m.offset = v; $('#edOffset').value = v; edTouchAll(); edCommit();
+}
+
+/* ----- playback & recording ----- */
+function edSeek(ms) {
+  ms = Math.max(0, Math.min(ed.dur, ms));
+  ed.t = ms; ed.est = undefined;
+  if (ed.vok) { try { vid.currentTime = (ms + audioOutputDelay(ctxA || sfxCtx)) / 1000 } catch (e) {} }
+}
+function edPlay() {
+  if (ed.playing) return;
+  if (ed.t >= ed.dur - 50) edSeek(0);
+  ed.playing = true; ed.est = undefined; ed.estAt = performance.now();
+  if (sfxCtx && sfxCtx.state === 'suspended') sfxCtx.resume().catch(() => {});
+  if (ed.vok) {
+    vid.playbackRate = ed.rate; vid.muted = false; vid.volume = cfg.vol;
+    try { vid.currentTime = (ed.t + audioOutputDelay(ctxA || sfxCtx)) / 1000 } catch (e) {}
+    vid.play().catch(err => { ed.playing = false; edSyncToggles(); edMsg('Could not play: ' + (err && err.message), true) });
+  }
+  edSyncToggles();
+}
+function edPause() {
+  if (!ed.playing) return;
+  if (ed.rec) edRecStop();
+  ed.playing = false; if (ed.vok) vid.pause();
+  edSyncToggles();
+}
+function edTogglePlay() { if (ed.playing) edPause(); else edPlay() }
+function edStepSeek(sgn, q) {
+  const b = edB(ed.t), nb = sgn > 0 ? (Math.floor(b / q + 1e-6) + 1) * q : (Math.ceil(b / q - 1e-6) - 1) * q;
+  edSeek(edT(Math.max(0, nb)));
+}
+function edClockAt(evTime) {
+  const now = performance.now(), tt = (evTime > 0 && evTime <= now && now - evTime < 80) ? evTime : now;
+  return ed.t + Math.max(-40, Math.min(60, tt - ed.estAt)) * ed.rate;
+}
+function edRecDown(l, evTime) {
+  if (edRecPress.has(l)) return;
+  edRecPress.set(l, { t: edClockAt(evTime) - audioOffsetMs() });
+  ed.flash[l] = 1; if (ed.tick) edBeep(ED_PITCH[l], .12, .05);
+}
+function edRecUp(l, evTime) {
+  const p = edRecPress.get(l); if (!p) return;
+  edRecPress.delete(l);
+  const t1 = (evTime === 0 ? ed.t : edClockAt(evTime)) - audioOffsetMs();
+  const hold = (t1 - p.t) >= HOLD_RECORD_MIN * 1000 * ed.rate, b0 = edB(p.t), e0 = edB(t1);
+  let b = b0, d = hold ? e0 - b0 : 0;
+  if (ed.recSnap) { b = edSnapB(b0); d = hold ? Math.max(0, edSnapB(e0) - b) : 0 }
+  if (d < ED_MIN_HOLD) d = 0;
+  if (b < 0) b = 0;
+  edCur().notes.push({ b: edRound(b), l: l, d: edRound(d) });
+  edTouch();
+}
+function edRecStop() {
+  for (const l of [...edRecPress.keys()]) edRecUp(l, 0);
+  const was = ed.rec; ed.rec = false;
+  if (was) { edCommit(); edSyncToggles(); edMsg('Recording stopped. Undo (Ctrl+Z) removes the whole take.') }
+}
+function edToggleRec() {
+  if (ed.rec) { edRecStop(); return }
+  ed.rec = true;
+  edMsg('Recording: press your lane keys (' + cfg.keys.map(k => k.toUpperCase()).join(' ') + ') in time. Hold for hold notes. Space stops.');
+  if (!ed.playing) edPlay();
+  edSyncToggles();
+}
+function edTicks(t0, t1) {
+  const b0 = edB(t0), b1 = edB(t1);
+  if (ed.metro) { const k0 = Math.floor(b0 + 1e-9), k1 = Math.floor(b1 + 1e-9); if (k1 > k0 && k1 >= 0) edBeep(k1 % 4 === 0 ? 1320 : 880, .12, .04) }
+  if (ed.tick) {
+    const notes = edCur().notes; let i = edUpper(notes, b0), c = 0;
+    while (i < notes.length && notes[i].b <= b1 && c < 12) { const n = notes[i++]; edBeep(ED_PITCH[n.l], .13, .05); ed.flash[n.l] = 1; c++ }
+  }
+}
+function edUpdateClock(now) {
+  if (!ed.playing) { ed.estAt = now; return }
+  const prev = ed.t;
+  if (ed.vok) {
+    const target = mediaClockMs();
+    if (ed.est === undefined || Math.abs(target - ed.est) > 140) ed.est = target;
+    else { if (vid.readyState >= 3 && !vid.paused) ed.est += (now - ed.estAt) * ed.rate; ed.est += (target - ed.est) * .15 }
+    ed.t = ed.est;
+  } else {
+    ed.t += (now - ed.estAt) * ed.rate;
+    if (ed.t > ed.dur - 2000) ed.dur = ed.t + 8000;
+  }
+  ed.estAt = now;
+  if (ed.t > prev && ed.t - prev < 250) edTicks(prev, ed.t);
+  if ((ed.vok && vid.ended) || ed.t >= ed.dur) { ed.t = Math.min(ed.t, ed.dur); edPause() }
+}
+/* ----- canvas & input ----- */
+function edMeasureCanvas() {
+  const [w, h, dpr] = fit(edCv);
+  ed.w = w; ed.h = h; ed.x0 = Math.min(42, w * .12); ed.lw = Math.max(1, (w - ed.x0 - 8) / 4); ed.lineY = h / 2;
+  edCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [w, h];
+}
+function edRoundRect(c, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  c.beginPath(); c.roundRect(x, y, w, h, rr);
+}
+function edDrawNote(n, ghost = false) {
+  const x = ed.x0 + (n.l + .5) * ed.lw, y = edY(edT(n.b)), r = Math.max(7, Math.min(15, ed.lw * .22));
+  const col = C[n.l], bottom = edY(edT(n.b + n.d));
+  if (n.d > 0) {
+    const top = Math.min(y, bottom), length = Math.abs(bottom - y);
+    edCtx.globalAlpha = ghost ? .12 : .3;
+    edCtx.fillStyle = col; edRoundRect(edCtx, x - Math.min(12, ed.lw * .18), top, Math.min(24, ed.lw * .36), Math.max(1, length), 8); edCtx.fill();
+    edCtx.globalAlpha = ghost ? .22 : .8;
+    edCtx.strokeStyle = col; edCtx.lineWidth = ghost ? 1 : 2;
+    edCtx.beginPath(); edCtx.moveTo(x, top); edCtx.lineTo(x, top + length); edCtx.stroke();
+  }
+  edCtx.globalAlpha = ghost ? .22 : 1;
+  edCtx.fillStyle = col; edCtx.shadowColor = col; edCtx.shadowBlur = ghost ? 0 : 14;
+  edRoundRect(edCtx, x - r, y - r * .63, r * 2, r * 1.26, 5); edCtx.fill();
+  edCtx.shadowBlur = 0;
+  if (!ghost && ed.sel.has(n)) {
+    edCtx.globalAlpha = .95; edCtx.strokeStyle = '#fff'; edCtx.lineWidth = 2;
+    edRoundRect(edCtx, x - r - 3, y - r * .63 - 3, r * 2 + 6, r * 1.26 + 6, 7); edCtx.stroke();
+  }
+  edCtx.globalAlpha = 1;
+}
+function edDraw(now) {
+  if (!ed.open) return;
+  const [w, h] = edMeasureCanvas(), c = edCtx;
+  if (!(w > 0 && h > 0)) return;
+  edUpdateClock(now);
+  c.clearRect(0, 0, w, h);
+  const bg = c.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#15100f'); bg.addColorStop(1, '#090808'); c.fillStyle = bg; c.fillRect(0, 0, w, h);
+  c.fillStyle = 'rgba(0,0,0,.2)'; c.fillRect(0, 0, ed.x0, h);
+  for (let l = 0; l < 4; l++) {
+    const x = ed.x0 + l * ed.lw;
+    c.fillStyle = l % 2 ? 'rgba(239,228,208,.022)' : 'rgba(239,228,208,.045)'; c.fillRect(x, 0, ed.lw, h);
+    c.strokeStyle = 'rgba(239,228,208,.09)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke();
+    c.fillStyle = C[l]; c.globalAlpha = .72; c.font = '500 10px var(--m)'; c.textAlign = 'center'; c.fillText(cfg.keys[l].toUpperCase(), x + ed.lw / 2, 18); c.globalAlpha = 1;
+  }
+  c.strokeStyle = 'rgba(239,228,208,.12)'; c.beginPath(); c.moveTo(ed.x0 + 4 * ed.lw, 0); c.lineTo(ed.x0 + 4 * ed.lw, h); c.stroke();
+  const topB = edB(edTimeAtY(0)), botB = edB(edTimeAtY(h)), gridDiv = ed.div || 4;
+  const firstB = Math.floor(Math.min(topB, botB) * gridDiv) / gridDiv, lastB = Math.ceil(Math.max(topB, botB) * gridDiv) / gridDiv;
+  const gridStep = 1 / gridDiv, lineCount = Math.min(1200, Math.ceil((lastB - firstB) / gridStep));
+  for (let i = 0; i <= lineCount; i++) {
+    const b = edRound(firstB + i * gridStep);
+    if (b < 0) continue;
+    const y = edY(edT(b)), beat = Math.round(b), bar = beat % 4 === 0;
+    c.strokeStyle = bar ? 'rgba(255,74,28,.32)' : Number.isInteger(b) ? 'rgba(239,228,208,.17)' : 'rgba(239,228,208,.065)';
+    c.lineWidth = bar ? 1.5 : 1; c.beginPath(); c.moveTo(ed.x0, y); c.lineTo(ed.x0 + 4 * ed.lw, y); c.stroke();
+    if (Number.isInteger(b)) { c.fillStyle = bar ? '#ff7957' : 'rgba(239,228,208,.45)'; c.font = '10px monospace'; c.textAlign = 'right'; c.fillText(String(beat + 1), ed.x0 - 7, y + 3) }
+  }
+  if (ed.waveOn && ed.wave && ed.wave.peaks.length) {
+    c.save(); c.globalAlpha = .13; c.fillStyle = '#4fe3b0';
+    const direction = edDir();
+    for (let y = 0; y < h; y += 3) {
+      const t = ed.t + direction * (y - ed.lineY) / ed.zoom, idx = Math.floor(t / ed.wave.step);
+      if (idx < 0 || idx >= ed.wave.peaks.length) continue;
+      const half = ed.wave.peaks[idx] * ed.lw * 1.8;
+      c.fillRect(ed.x0 + 2 * ed.lw - half, y, half * 2, 2);
+    }
+    c.restore();
+  }
+  if (ed.ghost && ed.vars.length > 1) {
+    const lo = Math.min(topB, botB), hi = Math.max(topB, botB);
+    for (let i = 0; i < ed.vars.length; i++) if (i !== ed.vi) {
+      const v = ed.vars[i], from = edUpper(v.notes, lo - v.maxD - 1), to = edUpper(v.notes, hi + 1);
+      for (let j = from; j < to; j++) edDrawNote(v.notes[j], true);
+    }
+  }
+  const current = edCur(), viewLo = Math.min(topB, botB), viewHi = Math.max(topB, botB);
+  const visibleFrom = edUpper(current.notes, viewLo - current.maxD - 1), visibleTo = edUpper(current.notes, viewHi + 1);
+  for (let i = visibleFrom; i < visibleTo; i++) edDrawNote(current.notes[i]);
+  c.fillStyle = 'rgba(239,228,208,.1)'; c.fillRect(ed.x0, ed.lineY - 1, ed.lw * 4, 2);
+  c.fillStyle = '#ff4a1c'; c.fillRect(ed.x0, ed.lineY - 2, ed.lw * 4, 3);
+  c.shadowColor = '#ff4a1c'; c.shadowBlur = 15; c.fillRect(ed.x0, ed.lineY - 1, ed.lw * 4, 1); c.shadowBlur = 0;
+  if (ed.mx >= ed.x0 && ed.mx < ed.x0 + 4 * ed.lw) {
+    c.strokeStyle = 'rgba(239,228,208,.35)'; c.setLineDash([3, 5]); c.beginPath(); c.moveTo(ed.mx, 0); c.lineTo(ed.mx, h); c.stroke(); c.setLineDash([]);
+  }
+  if (ed.drag && ed.drag.type === 'box') {
+    const x = Math.min(ed.drag.x, ed.drag.x1), y = Math.min(ed.drag.y, ed.drag.y1);
+    c.fillStyle = 'rgba(79,227,176,.12)'; c.strokeStyle = '#4fe3b0'; c.setLineDash([5, 4]);
+    c.fillRect(x, y, Math.abs(ed.drag.x1 - ed.drag.x), Math.abs(ed.drag.y1 - ed.drag.y));
+    c.strokeRect(x, y, Math.abs(ed.drag.x1 - ed.drag.x), Math.abs(ed.drag.y1 - ed.drag.y)); c.setLineDash([]);
+  }
+  const t = edFmtP(ed.t); if (edTimeEl.textContent !== t) edTimeEl.textContent = t;
+  edSeekEl.max = String(Math.max(1000, ed.dur)); if (!ed.seekDrag) edSeekEl.value = String(Math.min(ed.dur, ed.t));
+}
+function edCanvasPoint(e) {
+  const r = edCv.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+function edHitNote(x, y) {
+  const lane = edLaneAt(x); if (lane < 0) return null;
+  const b = edB(edTimeAtY(y)), range = Math.max(.08, 18 / (ed.zoom * edBeatMs()));
+  const notes = edCur().notes; let i = edUpper(notes, b + range) - 1, bestNote = null, bestDist = Infinity;
+  for (; i >= 0; i--) {
+    const n = notes[i];
+    if (n.b < b - edCur().maxD - range) break;
+    if (n.l !== lane) continue;
+    const end = n.b + n.d, dist = b < n.b ? n.b - b : b > end ? b - end : 0;
+    if (dist <= range && dist < bestDist) { bestDist = dist; bestNote = n }
+  }
+  return bestNote;
+}
+function edCanvasDown(e) {
+  if (!ed.open || e.button > 1) return;
+  e.preventDefault(); edCv.setPointerCapture(e.pointerId);
+  const p = edCanvasPoint(e), lane = edLaneAt(p.x), b = edSnapB(edB(edTimeAtY(p.y))), hit = edHitNote(p.x, p.y);
+  if (e.button === 2) {
+    if (hit) { edCur().notes.splice(edCur().notes.indexOf(hit), 1); ed.sel.delete(hit); edTouch(); edCommit() }
+    return;
+  }
+  if (p.x < ed.x0) { edSeek(edTimeAtY(p.y)); return }
+  if (lane < 0) return;
+  if (ed.tool === 'erase') {
+    if (hit) { edCur().notes.splice(edCur().notes.indexOf(hit), 1); ed.sel.delete(hit); edTouch(); edCommit() }
+    return;
+  }
+  if (ed.tool === 'draw' || ed.tool === 'hold') {
+    const note = { b, l: lane, d: 0 };
+    edCur().notes.push(note); ed.sel.clear(); ed.sel.add(note);
+    ed.drag = { type: 'place', note, y: p.y, moved: false };
+    edTouch(); edSyncSel(); return;
+  }
+  if (hit) {
+    if (e.shiftKey) { ed.sel.has(hit) ? ed.sel.delete(hit) : ed.sel.add(hit) }
+    else if (!ed.sel.has(hit)) { ed.sel.clear(); ed.sel.add(hit) }
+    const bases = new Map([...ed.sel].map(n => [n, { b: n.b, l: n.l }]));
+    ed.drag = { type: 'move', x: p.x, y: p.y, b: edB(edTimeAtY(p.y)), lane, bases, moved: false };
+  } else {
+    const initial = e.shiftKey ? new Set(ed.sel) : new Set();
+    if (!e.shiftKey) ed.sel.clear();
+    ed.drag = { type: 'box', x: p.x, y: p.y, x1: p.x, y1: p.y, initial, additive: e.shiftKey };
+  }
+  edSyncSel();
+}
+function edCanvasMove(e) {
+  const p = edCanvasPoint(e); ed.mx = p.x; ed.my = p.y;
+  const d = ed.drag; if (!d) return;
+  e.preventDefault();
+  if (d.type === 'box') {
+    d.x1 = p.x; d.y1 = p.y;
+    const l0 = edLaneAt(Math.min(d.x, d.x1)), l1 = edLaneAt(Math.max(d.x, d.x1)), b0 = edB(edTimeAtY(Math.max(0, Math.min(d.y, d.y1)))), b1 = edB(edTimeAtY(Math.min(ed.h, Math.max(d.y, d.y1))));
+    const lo = Math.min(b0, b1), hi = Math.max(b0, b1), notes = edCur().notes;
+    ed.sel = new Set(d.initial);
+    if (l0 >= 0 && l1 >= l0) {
+      const from = edUpper(notes, lo - 1e-6), to = edUpper(notes, hi);
+      for (let i = from; i < to; i++) { const n = notes[i]; if (n.l >= l0 && n.l <= l1) ed.sel.add(n) }
+    }
+  } else if (d.type === 'move') {
+    const db = edSnapB(edB(edTimeAtY(p.y))) - edSnapB(d.b), dl = edLaneAt(p.x) - d.lane;
+    if (Math.abs(p.y - d.y) > 3 || Math.abs(p.x - d.x) > 3) d.moved = true;
+    for (const [n, base] of d.bases) { n.b = edRound(Math.max(0, base.b + db)); n.l = Math.max(0, Math.min(3, base.l + dl)) }
+  } else if (d.type === 'place') {
+    if (Math.abs(p.y - d.y) > 4) d.moved = true;
+    if (d.moved) d.note.d = Math.max(0, edRound(edSnapB(edB(edTimeAtY(p.y))) - d.note.b));
+  }
+  edSyncSel();
+}
+function edCanvasUp() {
+  const d = ed.drag; if (!d) return;
+  ed.drag = null;
+  if (d.type === 'move' && d.moved) { edTouch(); edCommit() }
+  else if (d.type === 'place') {
+    if (d.note.d < ED_MIN_HOLD || ed.tool === 'draw' && !d.moved) d.note.d = 0;
+    edTouch(); edCommit(); edMsg(ed.tool === 'hold' && d.note.d > 0 ? 'Hold note placed.' : 'Note placed.');
+  } else edSyncSel();
+}
+edCv.addEventListener('pointerdown', edCanvasDown);
+edCv.addEventListener('pointermove', edCanvasMove);
+edCv.addEventListener('pointerup', edCanvasUp);
+edCv.addEventListener('pointercancel', edCanvasUp);
+edCv.addEventListener('contextmenu', e => e.preventDefault());
+edCv.addEventListener('wheel', e => {
+  if (!ed.open) return;
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) {
+    ed.zoom = Math.max(.08, Math.min(.8, ed.zoom * (e.deltaY < 0 ? 1.12 : .89)));
+    $('#edZoom').value = String(ed.zoom);
+  } else edSeek(ed.t + e.deltaY * 300);
+}, { passive: false });
+$('#edTools').addEventListener('click', e => {
+  const b = e.target.closest('[data-tool]'); if (!b) return;
+  ed.tool = b.dataset.tool; edSyncToggles(); uiSound('select');
+});
+function edKeydown(e) {
+  const k = e.key.toLowerCase(), typing = e.target.matches('input:not([type=range]), textarea, select');
+  if (typing || e.target.matches('input[type=range]') && k.startsWith('arrow')) return;
+  if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? edRedo() : edUndo(); return }
+  if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); edRedo(); return }
+  if ((e.ctrlKey || e.metaKey) && k === 'a') { e.preventDefault(); edSelectAll(); return }
+  if ((e.ctrlKey || e.metaKey) && k === 'c') { e.preventDefault(); edCopy(); return }
+  if ((e.ctrlKey || e.metaKey) && k === 'x') { e.preventDefault(); edCut(); return }
+  if ((e.ctrlKey || e.metaKey) && k === 'v') { e.preventDefault(); edPaste(); return }
+  if (e.code === 'Space') { e.preventDefault(); edTogglePlay(); return }
+  if (k === 'escape') { e.preventDefault(); closeChartEditor(); return }
+  if (k === 'delete' || k === 'backspace') { e.preventDefault(); edDelSel(); return }
+  if (k >= '1' && k <= '4') { ed.tool = ['select', 'draw', 'hold', 'erase'][+k - 1]; edSyncToggles(); return }
+  if (k === 'arrowup' || k === 'arrowdown') { e.preventDefault(); edNudge(k === 'arrowup' ? -1 : 1); return }
+  if (k === 'arrowleft' || k === 'arrowright') { e.preventDefault(); edShiftLane(k === 'arrowleft' ? -1 : 1); return }
+  if (!e.repeat) {
+    const lane = keyToLane.get(k);
+    if (lane !== undefined && ed.rec && ed.playing) { e.preventDefault(); edRecDown(lane, e.timeStamp) }
+  }
+}
+function edKeyup(e) {
+  const lane = keyToLane.get(e.key.toLowerCase());
+  if (lane !== undefined && edRecPress.has(lane)) edRecUp(lane, e.timeStamp);
+}
+/* ----- editor lifecycle, persistence & export ----- */
+function edResetForSong(song) {
+  if (ed.pendingUrl && !S.some(s => videoUrls.get(s.id) === ed.pendingUrl)) URL.revokeObjectURL(ed.pendingUrl);
+  videoUrls.delete('__ed');
+  ed.open = true; ed.orig = song || null; ed.isNew = !song; ed.copy = false;
+  ed.m = song ? {
+    id: song.id, title: song.title || '', artist: song.artist || '', bpm: +song.bpm || 120,
+    offset: +song.offset || 0, difficulty: +song.difficulty || 3, preview: +song.preview || 0,
+    color: /^#[0-9a-f]{6}$/i.test(song.color || '') ? song.color : '#ff4a1c',
+    video: song.video || '', link: song.link || (isLink(song.video) ? song.video : '')
+  } : { id: '', title: 'New song', artist: 'Unknown artist', bpm: 120, offset: 0, difficulty: 3, preview: 0, color: '#ff4a1c', video: '', link: '' };
+  const sourceVars = song ? variants(song) : [{ name: 'Main', chart: [] }];
+  ed.vars = sourceVars.map((v, i) => ({
+    name: cleanText(v.name) || `Variation ${i + 1}`,
+    notes: (v.chart || []).filter(n => Array.isArray(n) && Number.isFinite(+n[0]) && Number.isInteger(+n[1]) && +n[1] >= 0 && +n[1] < 4)
+      .map(n => ({ b: Math.max(0, +n[0]), l: +n[1], d: Math.max(0, +n[2] || 0) })),
+    maxD: 0
+  }));
+  if (!ed.vars.length) ed.vars = [{ name: 'Main', notes: [], maxD: 0 }];
+  ed.vi = song ? varIdx(song) : 0; ed.tool = 'select'; ed.div = 4; ed.zoom = .32; ed.t = 0;
+  ed.playing = false; ed.rate = 1; ed.metro = false; ed.tick = true; ed.rec = false;
+  ed.recSnap = true; ed.ghost = true; ed.waveOn = true; ed.wave = null; ed.waveToken++;
+  ed.sel.clear(); ed.hist = []; ed.hi = -1; ed.dirty = false; ed.down = cfg.down;
+  ed.vok = false; ed.mediaDur = 0; ed.dur = 60000; ed.est = undefined; ed.estAt = performance.now();
+  ed.drag = null; ed.mx = -1; ed.my = -1; ed.clip = null; ed.mediaMode = 'keep'; ed.mediaFile = null;
+  ed.pendingUrl = null; ed.mediaBlob = null; ed.saving = false; ed.seekDrag = false;
+  if (song && videoUrls.has(song.id)) videoUrls.set('__ed', videoUrls.get(song.id));
+  edTouchAll(); edRecalcDur(); ed.hist = [edSnapshot()]; ed.hi = 0;
+  if (song && !song.local) edMsg('This built-in chart is a read-only source. Save a copy to edit it.');
+  else edMsg(song ? 'Chart loaded from your crate.' : 'Draw notes, record input, or open a chart file.');
+}
+function openChartEditor(song = null, recordOnOpen = false) {
+  if (ed.open && ed.dirty && !confirm('Discard unsaved chart changes?')) return;
+  if (ed.open) {
+    edPause();
+    if (ed.pendingUrl && !S.some(s => videoUrls.get(s.id) === ed.pendingUrl)) URL.revokeObjectURL(ed.pendingUrl);
+    videoUrls.delete('__ed');
+  }
+  edResetForSong(song);
+  mode = 'editor'; B.className = 'editor'; vid.pause(); show('chartEditor');
+  edSyncFields(); edSyncAll(); edSyncToggles(); edLoadMedia();
+  requestAnimationFrame(() => { edMeasureCanvas(); edDraw(performance.now()) });
+  if (recordOnOpen) { ed.rec = true; edSyncToggles(); edMsg('Record input armed. Choose media, then press play and perform the chart.') }
+}
+function closeChartEditor() {
+  if (!ed.open) return;
+  if (ed.dirty && !confirm('You have unsaved chart changes. Close without saving?')) return;
+  edPause();
+  if (ed.pendingUrl && !S.some(s => videoUrls.get(s.id) === ed.pendingUrl)) URL.revokeObjectURL(ed.pendingUrl);
+  videoUrls.delete('__ed');
+  ed.open = false; ed.drag = null; ed.rec = false;
+  mode = 'home'; B.className = 'home'; show('home');
+  if (ed.orig && ed.orig.local) {
+    $('#q').value = ''; renderList();
+    const updated = S.find(x => x.id === ed.orig.id), index = view.indexOf(updated);
+    if (index >= 0) pick(index);
+  } else preview();
+}
+function edMarkDirty() { ed.dirty = true; edSyncAll() }
+function edBuildSong(id = '') {
+  const song = {
+    id: id || ed.m.id || `${(cleanText(ed.m.title).toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'ritm-chart')}-${Date.now()}`,
+    title: cleanText(ed.m.title) || 'Untitled chart',
+    artist: cleanText(ed.m.artist) || 'Unknown artist',
+    bpm: Math.max(1, Math.min(400, +ed.m.bpm || 120)),
+    offset: Number.isFinite(+ed.m.offset) ? +ed.m.offset : 0,
+    difficulty: Math.max(1, Math.min(5, +ed.m.difficulty || 3)),
+    preview: Math.max(0, +ed.m.preview || 0),
+    color: /^#[0-9a-f]{6}$/i.test(ed.m.color || '') ? ed.m.color : '#ff4a1c',
+    video: ed.m.link && isLink(ed.m.link) ? ed.m.link : (ed.m.video || '')
+  };
+  const variations = ed.vars.map((v, i) => ({
+    name: cleanText(v.name) || `Variation ${i + 1}`,
+    chart: v.notes.map(n => n.d >= ED_MIN_HOLD ? [edRound(n.b), n.l, edRound(n.d)] : [edRound(n.b), n.l])
+  }));
+  if (variations.length > 1) song.variations = variations;
+  else song.chart = variations[0].chart;
+  return song;
+}
+async function edPersistentMedia() {
+  if (ed.mediaMode === 'file') return ed.mediaFile;
+  if (ed.mediaMode === 'link') return null;
+  if (ed.orig && ed.orig.local) {
+    const row = await songTx('readonly', st => st.get(ed.orig.id));
+    if (row && row.blob) return row.blob;
+  }
+  return null;
+}
+async function edSave() {
+  if (!ed.open || ed.saving) return;
+  if (!(+ed.m.bpm >= 1 && +ed.m.bpm <= 400)) { edMsg('BPM must be between 1 and 400.', true); return }
+  if (ed.orig && !ed.orig.local) { edMsg('Built-in charts cannot be overwritten. Use “save a copy” from the crate.', true); return }
+  ed.saving = true; $('#edSave').disabled = true; edMsg('Saving chart to this device…');
+  try {
+    const song = edBuildSong(ed.orig && ed.orig.local ? ed.orig.id : '');
+    const file = await edPersistentMedia();
+    if (!await persistSong(song, file)) throw new Error('Could not write the chart to this browser’s storage.');
+    const previousUrl = videoUrls.get(song.id);
+    if (ed.pendingUrl) videoUrls.set(song.id, ed.pendingUrl);
+    else if (ed.mediaMode === 'link') videoUrls.delete(song.id);
+    if (previousUrl && previousUrl.startsWith('blob:') && previousUrl !== videoUrls.get(song.id) && previousUrl !== activeBlobUrl) URL.revokeObjectURL(previousUrl);
+    const index = S.findIndex(x => x.id === song.id);
+    if (index >= 0) S[index] = song; else S.push(song);
+    ed.orig = song; ed.m.id = song.id; ed.isNew = false; ed.pendingUrl = ed.mediaMode === 'file' ? ed.pendingUrl : null;
+    ed.dirty = false; refreshCrate(); edSyncAll(); edMsg('Saved to your crate on this device.');
+  } catch (error) {
+    console.error('Could not save chart:', error);
+    edMsg(error.message || 'Could not save chart. Check browser storage and try again.', true);
+  } finally { ed.saving = false; $('#edSave').disabled = false }
+}
+function edBaseName(ext) {
+  const base = cleanText(ed.m.title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'ritm-chart';
+  return `${base}.${ext}`;
+}
+function edDownload(name, data, type) {
+  const url = URL.createObjectURL(new Blob([data], { type })), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function edExportRitm() {
+  const song = edBuildSong();
+  const data = { format: 'ritm-chart', version: 1, song: {
+    title: song.title, artist: song.artist, bpm: song.bpm, offset: song.offset,
+    difficulty: song.difficulty, preview: song.preview, color: song.color, video: song.video,
+    ...(song.variations ? { variations: song.variations } : { variations: [{ name: 'Main', chart: song.chart }] })
+  } };
+  edDownload(edBaseName('ritm'), JSON.stringify(data, null, 2), 'application/json');
+  edMsg('Exported a .ritm chart. Media is referenced by name; export or share the audio file separately.');
+}
+function edExportFnf() {
+  const song = edBuildSong(), variant = variants(song)[ed.vi] || variants(song)[0], beatMs = 60000 / song.bpm;
+  const bySection = new Map(); let last = 0;
+  for (const [b, lane, d] of variant.chart) {
+    const section = Math.floor(b / 16), notes = bySection.get(section) || [];
+    notes.push([edRound(b * beatMs + song.offset), lane, edRound(d * beatMs)]); bySection.set(section, notes);
+    last = Math.max(last, section);
+  }
+  const sections = Array.from({ length: Math.max(1, last + 1) }, (_, i) => ({
+    sectionNotes: bySection.get(i) || [], sectionBeats: 16, mustHitSection: true,
+    gfSection: false, altAnim: false, changeBPM: false, bpm: song.bpm
+  }));
+  const data = { song: {
+    song: song.title, bpm: song.bpm, speed: 1, offset: 0, needsVoices: false,
+    player1: 'bf', player2: 'dad', gfVersion: 'gf', stage: 'stage', validScore: false, notes: sections
+  } };
+  edDownload(edBaseName('json'), JSON.stringify(data, null, 2), 'application/json');
+  edMsg(`Exported FNF JSON for “${variant.name}”.`);
+}
+function edExportOsu() {
+  const song = edBuildSong(), variant = variants(song)[ed.vi] || variants(song)[0], beatMs = 60000 / song.bpm;
+  const audio = (song.video.split(/[\\/]/).pop().split(/[?#]/)[0] || 'audio.mp3').replace(/[\r\n]/g, '');
+  const hits = variant.chart.map(([b, lane, d]) => {
+    const time = Math.max(0, Math.round(b * beatMs + song.offset)), x = 64 + lane * 128;
+    return d >= ED_MIN_HOLD
+      ? `${x},192,${time},128,${Math.max(time + 1, Math.round((b + d) * beatMs + song.offset))}:0:0:0:`
+      : `${x},192,${time},1,0,0:0:0:0:`;
+  });
+  const text = [
+    'osu file format v14', '', '[General]', `AudioFilename: ${audio}`, 'AudioLeadIn: 0', 'PreviewTime: -1', 'Countdown: 0', 'SampleSet: Normal', 'StackLeniency: 0.7', 'Mode: 3', '',
+    '[Editor]', 'DistanceSpacing: 1', 'BeatDivisor: 4', 'GridSize: 4', 'TimelineZoom: 1', '',
+    '[Metadata]', `Title:${song.title}`, `TitleUnicode:${song.title}`, `Artist:${song.artist}`, `ArtistUnicode:${song.artist}`, `Creator:Ritm`, `Version:${variant.name}`, 'Source:', 'Tags:ritm', `BeatmapID:${Date.now()}`, 'BeatmapSetID:-1', '',
+    '[Difficulty]', 'HPDrainRate:5', 'CircleSize:4', 'OverallDifficulty:8', 'ApproachRate:5', 'SliderMultiplier:1.4', 'SliderTickRate:1', '',
+    '[Events]', '', '[TimingPoints]', `${song.offset},${beatMs.toFixed(6)},4,2,0,100,1,0`, '', '[HitObjects]', ...hits, ''
+  ].join('\n');
+  edDownload(edBaseName('osu'), text, 'text/plain');
+  edMsg(`Exported osu!mania for “${variant.name}”.`);
+}
+async function edDownloadCurrentMedia() {
+  const media = await edMediaBlob();
+  if (!media) { edMsg('No downloadable local media is available. Remote media may block cross-origin downloads.', true); return }
+  edDownload(media.name, media.blob, media.blob.type || MIME[media.name.split('.').pop().toLowerCase()] || 'application/octet-stream');
+  edMsg(`Downloaded ${media.name}.`);
+}
+function edImportRitm(data, base) {
+  const parsed = ritmChartData(data, base), source = data.song || data;
+  ed.m = {
+    id: '', title: parsed.title, artist: parsed.artist, bpm: parsed.bpm, offset: parsed.offset,
+    difficulty: +source.difficulty || 3, preview: +source.preview || 0, color: source.color || '#ff4a1c',
+    video: parsed.video, link: isLink(parsed.video) ? parsed.video : ''
+  };
+  ed.vars = parsed.sets['Ritm chart'].map(v => ({
+    name: v.name,
+    notes: v.notes.map(n => ({ b: edRound(n[0] * parsed.bpm / 60000), l: n[1], d: edRound(n[2] * parsed.bpm / 60000) })),
+    maxD: 0
+  }));
+}
+function edReleaseMediaForImport() {
+  if (ed.pendingUrl && !S.some(s => videoUrls.get(s.id) === ed.pendingUrl)) URL.revokeObjectURL(ed.pendingUrl);
+  ed.pendingUrl = null; ed.mediaFile = null; ed.mediaBlob = null; ed.mediaMode = 'keep';
+  videoUrls.delete('__ed');
+}
+async function edOpenFile(file) {
+  if (!file) return;
+  if (ed.dirty && !confirm('Replace the current unsaved chart?')) { $('#edImportFile').value = ''; return }
+  try {
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (ext === 'ritm') {
+      const data = JSON.parse(textOf(await file.arrayBuffer()));
+      ritmChartData(data, file.name.replace(/\.[^.]+$/, ''));
+      edReleaseMediaForImport();
+      edImportRitm(data, file.name.replace(/\.[^.]+$/, ''));
+      ed.orig = null; ed.isNew = true; ed.dirty = true;
+      ed.vi = 0; ed.sel.clear(); ed.clip = null; edTouchAll(); edRecalcDur(); edSyncFields(); edSyncAll(); edSyncToggles(); edLoadMedia();
+      ed.hist = [edSnapshot()]; ed.hi = 0;
+      edMsg('Opened .ritm chart. Add media if needed, then save it into your crate.');
+    } else {
+      const parsed = await parseChartFile(file), names = Object.keys(parsed.sets), preferred = ['hard', 'normal', 'default'].find(n => names.includes(n));
+      const set = parsed.sets[preferred || names[0]] || [];
+      if (!set.length) throw new Error('No playable chart variations were found.');
+      edReleaseMediaForImport();
+      ed.m = {
+        id: '', title: cleanText(parsed.title) || file.name.replace(/\.[^.]+$/, ''), artist: cleanText(parsed.artist) || 'Unknown artist',
+        bpm: +parsed.bpm || 120, offset: +parsed.offset || 0, difficulty: 3, preview: 0, color: '#ff4a1c',
+        video: parsed.video || '', link: isLink(parsed.video) ? parsed.video : ''
+      };
+      ed.vars = set.map((v, i) => ({ name: cleanText(v.name) || `Variation ${i + 1}`, notes: toBeats(v.notes, ed.m.bpm).map(n => ({ b: n[0], l: n[1], d: n[2] || 0 })), maxD: 0 }));
+      ed.vi = 0; ed.orig = null; ed.isNew = true; ed.dirty = true; ed.sel.clear(); ed.clip = null;
+      if (parsed.audio) edSetMediaFile(parsed.audio);
+      else { edTouchAll(); edRecalcDur(); edSyncFields(); edSyncAll(); edSyncToggles(); edLoadMedia() }
+      ed.hist = [edSnapshot()]; ed.hi = 0;
+      edMsg(`Opened ${file.name}. Review the chart, then save it into your crate.`);
+    }
+  } catch (error) {
+    console.error('Could not open chart in editor:', error);
+    edMsg(error.message || 'Could not open that chart file.', true);
+  } finally { $('#edImportFile').value = '' }
+}
+function edTestPlay() {
+  if (!ed.open || edTest) return;
+  if (!edCur().notes.length) { edMsg('Add at least one note to this variation before test play.', true); return }
+  const song = edBuildSong('__ed');
+  edTest = true; edTestReturnT = ed.t; edPause();
+  if (song.video || videoUrls.has(song.id)) {
+    setVideo(song, detail => { if (edTest) console.error('Editor test media failed:', detail) });
+    vid.muted = true; vid.volume = cfg.vol;
+    vid.play().catch(() => {});
+  }
+  mode = 'wait';
+  wipe(() => {
+    if (!edTest) return;
+    mode = 'game'; B.className = 'game'; show('game'); setup(song, ed.vi);
+  });
+}
+function edReturnFromTest() {
+  if (!edTest) return false;
+  edTest = false; cleanupGame(G); G = null; vid.pause(); vid.onended = null;
+  $('#results').classList.remove('on'); $('#pause').classList.remove('on'); $('#practicePanel').hidden = true;
+  mode = 'editor'; B.className = 'editor'; show('chartEditor');
+  edSeek(edTestReturnT); edLoadMedia(); edSyncToggles();
+  return true;
+}
+
+$('#edSave').onclick = edSave;
+$('#edTestPlay').onclick = edTestPlay;
+$('#edClose').onclick = closeChartEditor;
+$('#edOpenFileBtn').onclick = () => $('#edImportFile').click();
+$('#edImportFile').onchange = e => edOpenFile(e.target.files[0]);
+$('#edExportRitm').onclick = edExportRitm;
+$('#edExportFnf').onclick = edExportFnf;
+$('#edExportOsu').onclick = edExportOsu;
+$('#edDownloadMedia').onclick = edDownloadCurrentMedia;
+$('#edTitle').oninput = e => { ed.m.title = e.target.value; edMarkDirty() };
+$('#edArtist').oninput = e => { ed.m.artist = e.target.value; edMarkDirty() };
+$('#edBpm').onchange = e => edSetBpm(+e.target.value);
+$('#edOffset').onchange = e => edSetOffset(+e.target.value);
+$('#edDiff').onchange = e => { ed.m.difficulty = +e.target.value; edMarkDirty() };
+$('#edPreview').onchange = e => { ed.m.preview = Math.max(0, +e.target.value || 0); edMarkDirty() };
+$('#edColor').oninput = e => { ed.m.color = e.target.value; edMarkDirty() };
+$('#edLink').oninput = e => {
+  const old = ed.m.link; ed.m.link = e.target.value.trim();
+  if (ed.mediaMode === 'link') ed.m.video = isLink(ed.m.link) ? ed.m.link : '';
+  else if (!ed.m.video || ed.m.video === old) ed.m.video = isLink(ed.m.link) ? ed.m.link : '';
+  edMarkDirty(); edLoadMedia();
+};
+$('#edMedia').onchange = e => { const f = e.target.files[0]; if (f) edSetMediaFile(f); e.target.value = '' };
+$('#edClearMedia').onclick = () => {
+  if (ed.pendingUrl && !S.some(s => videoUrls.get(s.id) === ed.pendingUrl)) URL.revokeObjectURL(ed.pendingUrl);
+  ed.pendingUrl = null; ed.mediaFile = null; ed.mediaBlob = null; ed.mediaMode = 'link';
+  videoUrls.delete('__ed'); ed.m.video = isLink(ed.m.link) ? ed.m.link : ''; edMarkDirty(); edLoadMedia();
+};
+$('#edVarSel').onchange = e => { ed.vi = Math.max(0, Math.min(ed.vars.length - 1, +e.target.value)); ed.sel.clear(); edSyncAll() };
+$('#edVarName').onchange = e => { edCur().name = cleanText(e.target.value) || `Variation ${ed.vi + 1}`; edMarkDirty(); edSyncVars() };
+$('#edVarAdd').onclick = () => { ed.vars.push({ name: `Variation ${ed.vars.length + 1}`, notes: [], maxD: 0 }); ed.vi = ed.vars.length - 1; ed.sel.clear(); edCommit() };
+$('#edVarCopy').onclick = () => {
+  const copy = { name: `${edCur().name} copy`, notes: edCur().notes.map(n => ({ ...n })), maxD: edCur().maxD };
+  ed.vars.splice(ed.vi + 1, 0, copy); ed.vi++; ed.sel.clear(); edCommit();
+};
+$('#edVarDel').onclick = () => {
+  if (ed.vars.length < 2 || !confirm(`Delete variation “${edCur().name}”?`)) return;
+  ed.vars.splice(ed.vi, 1); ed.vi = Math.min(ed.vi, ed.vars.length - 1); ed.sel.clear(); edCommit();
+};
+$('#edUndo').onclick = edUndo; $('#edRedo').onclick = edRedo;
+$('#edPlay').onclick = edTogglePlay;
+$('#edStop').onclick = () => { edPause(); edSeek(0) };
+$('#edRec').onclick = edToggleRec;
+$('#edMetro').onclick = () => { ed.metro = !ed.metro; edSyncToggles() };
+$('#edTick').onclick = () => { ed.tick = !ed.tick; edSyncToggles() };
+$('#edGhost').onchange = e => { ed.ghost = e.target.checked };
+$('#edRecSnap').onchange = e => { ed.recSnap = e.target.checked };
+$('#edWaveBtn').onclick = () => { ed.waveOn = !ed.waveOn; edSyncToggles() };
+$('#edDir').onclick = () => { ed.down = !ed.down; edSyncToggles() };
+$('#edSnap').onchange = e => { ed.div = +e.target.value };
+$('#edRate').oninput = e => { ed.rate = +e.target.value; if (ed.vok) vid.playbackRate = ed.rate; $('#edRateLabel').textContent = `${ed.rate.toFixed(2)}×` };
+$('#edZoom').oninput = e => { ed.zoom = +e.target.value };
+edSeekEl.oninput = () => { ed.seekDrag = true; edSeek(+edSeekEl.value) };
+edSeekEl.onchange = () => { ed.seekDrag = false };
+$('#edDelete').onclick = edDelSel; $('#edCopy').onclick = edCopy; $('#edCut').onclick = edCut; $('#edPaste').onclick = edPaste;
+$('#edMirror').onclick = edMirror; $('#edReverse').onclick = edReverse; $('#edQuant').onclick = edQuant; $('#edToTaps').onclick = edToTaps;
+$('#edNudgePrev').onclick = () => edNudge(-1); $('#edNudgeNext').onclick = () => edNudge(1);
+$('#edLanePrev').onclick = () => edShiftLane(-1); $('#edLaneNext').onclick = () => edShiftLane(1);
+$('#edHoldApply').onclick = edHoldApply;
+new ResizeObserver(() => { if (ed.open) edMeasureCanvas() }).observe($('#chartEditor'));
+
 /* ---------- skip long intro ---------- */
 const INTRO_SKIP_MIN = 3000, INTRO_SKIP_LEAD = 1500;
 let skipEl = null;
@@ -1658,11 +2911,14 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     };
   }
   const allNotes = other ? notes.concat(other.notes) : notes;
+  const welcomeLessons = welcomeTutorialPending ? buildWelcomeLessons(s) : null;
+  welcomeTutorialPending = false;
   const g = G = {
     s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null,
     end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, frameNow: 0, ni: 0, state: 'count',
     score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [],
     pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true,
+    welcomeLessons, welcomeLessonIndex: 0,
     lastSc: '0', lastScAt: 0, lastAc: '100.0%', lastProg: -1,
     selfLabel: other && other.remote ? `YOU · ${vs[vi].name.toUpperCase()}` : '',
     otherLabel: other ? (other.remote ? `${other.name.toUpperCase()} · ${other.varName.toUpperCase()}` : `AUTO · ${other.name.toUpperCase()}`) : ''
@@ -1682,10 +2938,14 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     syncAudioOnlyClass();
   }; vid.onerror = null;
   vid.onended = () => { if (G === g && g.state === 'play') finish() };
-  setVideo(s, detail => {
-    g.vok = false;
-    $('#ttl').textContent = `${s.title} — VIDEO ERROR: ${detail}${location.protocol === 'file:' ? ' (run a local server)' : ''}`;
-  });
+  if (s.video || videoUrls.has(s.id)) {
+    setVideo(s, detail => {
+      g.vok = false;
+      $('#ttl').textContent = `${s.title} — VIDEO ERROR: ${detail}${location.protocol === 'file:' ? ' (run a local server)' : ''}`;
+    });
+  } else {
+    vLoad = null; vid.pause(); vid.removeAttribute('src'); vid.load(); g.vok = false;
+  }
   if (vid.readyState >= 1 && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
   syncAudioOnlyClass();
   vid.pause(); try { vid.currentTime = 0 } catch (e) {}
@@ -2539,6 +3799,13 @@ function drawGame(now) {
       if (G.t - audioOffsetMs() >= G.holds[l].t + G.holds[l].dur) endHold(l, now);
     }
   }
+  if (G.state === 'play' && G.welcomeLessons && G.welcomeLessonIndex < G.welcomeLessons.length) {
+    const lesson = G.welcomeLessons[G.welcomeLessonIndex];
+    if (G.t >= lesson.at) {
+      G.welcomeLessonIndex++;
+      pauseForWelcomeLesson(G, lesson);
+    }
+  }
   updateBg(s);
   if (G.practice) practiceUI(now);
   if (G.state !== 'pause') G.intro = Math.min(1, G.intro + s / .9);
@@ -2989,7 +4256,7 @@ function results() {
   const g = G, tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1, rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
   const rc = { S: '#ffc83d', A: '#4fe3b0', B: '#6aa8ff', C: '#efe4d0', D: '#ff4a1c' }[rank];
   const rankTitle = { S: 'FLAWLESS GROOVE', A: 'ELECTRIC RUN', B: 'IN THE POCKET', C: 'WARMING UP', D: 'ROUGH TAKE' }[rank];
-  const pb = best[bestKey(g.s, g.vi)], nb = !g.practice && (!pb || g.score > pb.score);
+  const pb = edTest ? null : best[bestKey(g.s, g.vi)], nb = !edTest && !g.practice && (!pb || g.score > pb.score);
   if (nb) { best[bestKey(g.s, g.vi)] = { score: g.score, rank }; save() }
   const bins = Array(11).fill(0); g.errs.forEach(e => bins[Math.max(0, Math.min(10, Math.round(e / OKW * 5) + 5))]++); const mx = Math.max(1, ...bins);
   const avgErr = g.errs.length ? Math.round(g.errs.reduce((a, b) => a + b, 0) / g.errs.length) : 0;
@@ -3020,7 +4287,11 @@ function results() {
   if (isMp) renderMpResultsBanner();
   $('#results').querySelectorAll('b[data-n]').forEach(b => { const to = +b.dataset.n; if (b.dataset.n === '') return; let t0 = 0; const tick = now => { if (!b.isConnected) return; if (!t0) { if (!document.querySelector('#results .rwrap.revealed')) { requestAnimationFrame(tick); return } t0 = now + 280 } const q = Math.max(0, Math.min(1, (now - t0) / 950)); b.textContent = Math.round(to * ease(q)).toLocaleString(); if (q < 1) requestAnimationFrame(tick) }; requestAnimationFrame(tick) });
   if ($('#rt')) $('#rt').onclick = () => wipe(() => { show('game'); setup(g.s, g.vi, null, g.practice) });
-  $('#bk').onclick = () => { stopVictoryAudio(); wipe(() => { $('#results').classList.remove('on'); home() }) };
+  $('#bk').onclick = () => {
+    stopVictoryAudio();
+    if (edTest) { wipe(() => edReturnFromTest()); return }
+    wipe(() => { $('#results').classList.remove('on'); home() });
+  };
   victorySequence(g, rank, rc);
   show('game', 'results'); pulseV = 1; shake = 10;
 }
@@ -3086,6 +4357,7 @@ $('#restart').onclick = () => {
 };
 $('#quit').onclick = () => {
   if (G && G.other && G.other.remote) mpSend({ type: 'mp_quit' });
+  if (edTest) { wipe(() => edReturnFromTest()); return }
   wipe(() => { $('#pause').classList.remove('on'); home() });
 };
 
@@ -3325,6 +4597,10 @@ function handleMidiNoteOn(note, evTime = 0) {
     if (!$('#calibrationTap').hidden) calibrationTap(evTime);
     return;
   }
+  if (mode === 'editor' && ed.open) {
+    if (ed.rec && ed.playing) for (let i = 0; i < 4; i++) if (cfg.midi[i] === note) edRecDown(i, evTime);
+    return;
+  }
   if (mode === 'record' && recording && recording.active) {
     for (let i = 0; i < 4; i++) {
       if (cfg.midi[i] === note) {
@@ -3345,6 +4621,10 @@ function handleMidiNoteOn(note, evTime = 0) {
   }
 }
 function handleMidiNoteOff(note, evTime = 0) {
+  if (mode === 'editor' && ed.open) {
+    for (let i = 0; i < 4; i++) if (cfg.midi[i] === note && edRecPress.has(i)) edRecUp(i, evTime);
+    return;
+  }
   if (mode === 'record' && recording) {
     for (let i = 0; i < 4; i++) {
       if (cfg.midi[i] !== note) continue;
@@ -3540,7 +4820,7 @@ $('#bgGrid').onclick = e => {
   cfg.bgSel = card.dataset.id; cfg.bgShuffle = false; save(); renderBgList();
 };
 $('#bgGrid').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.bgCard')) { e.preventDefault(); e.target.click() } };
-syncFps(); renderBgList(); bgLoad();
+syncFps(); renderBgList(); const bgReady = bgLoad();
 
 /* ---------- settings ---------- */
 function drawKeys() {
@@ -3711,7 +4991,9 @@ function returnFromCalibration() {
   if (calibrationRun) stopCalibrationAudio(calibrationRun);
   calibrationRun = null; G = null;
   syncOffsetUI();
-  if (calibrationReturn === 'title') {
+  if (calibrationReturn === 'welcome') {
+    mode = 'welcome'; B.className = 'welcome'; show('welcome'); renderWelcome();
+  } else if (calibrationReturn === 'title') {
     mode = 'title'; B.className = 'title'; show('title'); startTitleAudio();
   } else {
     mode = 'home'; B.className = 'home'; show('home', 'settings'); preview();
@@ -3732,6 +5014,7 @@ function finishCalibration(run) {
   run.finished = true; calibrationRun = null;
   const errors = run.errors.filter(x => x !== null);
   $('#calibrationTap').hidden = true; $('#calibrationStart').hidden = false; $('#calibrationStart').textContent = 'calibrate again';
+  $('#welcomeCalibrationContinue').hidden = calibrationReturn !== 'welcome';
   calibrationLockUntil = performance.now() + 1600; $('#calibrationStart').disabled = true; setTimeout(() => { $('#calibrationStart').disabled = false }, 1600);
   if (errors.length < Math.max(3, Math.ceil(run.measure * .6))) {
     $('#calibrationMessage').textContent = `Only ${errors.length} clean taps. Try again and tap once on each beat.`;
@@ -3751,24 +5034,26 @@ function finishCalibration(run) {
 }
 async function startCalibration(short = false) {
   const fromTitle = mode === 'title' || calibrationReturn === 'title';
-  calibrationReturn = fromTitle ? 'title' : 'settings';
+  const fromWelcome = mode === 'welcome' || calibrationReturn === 'welcome';
+  calibrationReturn = fromWelcome ? 'welcome' : fromTitle ? 'title' : 'settings';
   calibrationShort = fromTitle || short;
+  $('#welcomeCalibrationContinue').hidden = true;
   if (fromTitle) titleAudio.pause();
   if (!sfxCtx && window.AudioContext) try { sfxCtx = new AudioContext({ latencyHint: 'interactive' }) } catch (error) { console.error('Could not initialize calibration audio:', error) }
   if (!sfxCtx) {
-    $('#calibrationMessage').textContent = 'This browser does not support audio calibration.';
+    showWelcomeCalibrationUnavailable('This browser does not support audio calibration. You can continue without changing your timing.');
     if (fromTitle) { $('#titleSoundStatus').textContent = 'audio calibration unavailable'; startTitleAudio() }
     return;
   }
   try { await sfxCtx.resume() } catch (error) { console.error('Could not start calibration audio:', error) }
   if (sfxCtx.state !== 'running') {
-    $('#calibrationMessage').textContent = 'Audio is paused by the browser. Tap start calibration again to enable it.';
+    showWelcomeCalibrationUnavailable('Audio is paused by the browser. Try calibration again, or continue without changing your timing.');
     if (fromTitle) { $('#titleSoundStatus').textContent = 'audio calibration could not start'; startTitleAudio() }
     return;
   }
   const displayTiming = await measureDisplayFramePeriod();
   if (!displayTiming) {
-    $('#calibrationMessage').textContent = 'Could not measure screen refresh timing. Keep the tab visible and try again.';
+    showWelcomeCalibrationUnavailable('Could not measure screen refresh timing. Keep the tab visible and try again, or continue without calibration.');
     if (fromTitle) startTitleAudio();
     return;
   }
@@ -3779,7 +5064,7 @@ async function startCalibration(short = false) {
   G = { s: { bpm }, notes: [], holds: [null, null, null, null], end: Infinity, t: 0, frameNow: 0, ni: 0, state: 'play', score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [], pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 1, red: 0, vok: false, lastSc: '0', lastScAt: 0, lastAc: '100.0%', lastProg: -1, selfLabel: '', otherLabel: '' };
   updateViewportMetrics();
   mode = 'calibration'; B.className = 'game'; vid.pause();
-  $('#calibrationBack').textContent = calibrationReturn === 'title' ? 'back to title' : 'back to settings';
+  $('#calibrationBack').textContent = calibrationReturn === 'welcome' ? 'back to setup' : calibrationReturn === 'title' ? 'back to title' : 'back to settings';
   $('#calibrationTitle').textContent = 'audio calibration'; $('#calibrationStart').hidden = true; $('#calibrationTap').hidden = true;
   $('#calibrationMessage').textContent = `Follow ${countIn} count-in beats, then tap once on each of the next ${measure}.`;
   show('game', 'calibration');
@@ -3812,6 +5097,13 @@ let calibrationLockUntil = 0;
 $('#calibrationStart').onclick = () => { if (performance.now() < calibrationLockUntil) return; startCalibration(calibrationShort) };
 $('#calibrationTap').addEventListener('pointerdown', e => { e.preventDefault(); calibrationTap(e) });
 $('#calibrationBack').onclick = returnFromCalibration;
+function showWelcomeCalibrationUnavailable(message) {
+  $('#calibrationMessage').textContent = message;
+  if (calibrationReturn !== 'welcome') return;
+  $('#calibrationTitle').textContent = 'calibration unavailable';
+  $('#welcomeCalibrationContinue').hidden = false;
+  mode = 'calibration'; B.className = 'game'; show('game', 'calibration');
+}
 $('#mobilePause').addEventListener('pointerdown', e => e.stopPropagation());
 $('#skipIntro').addEventListener('pointerdown', e => e.stopPropagation());
 $('#skipIntro').onclick = e => { e.stopPropagation(); skipIntro() };
@@ -3836,6 +5128,11 @@ function moveFocus(direction) {
 
 /* ---------- input ---------- */
 addEventListener('keydown', e => {
+  if (mode === 'editor' && ed.open) { edKeydown(e); return }
+  if (!$('#welcomeLesson').hidden) {
+    if (e.key === 'Enter' || e.code === 'Space') { e.preventDefault(); continueWelcomeLesson() }
+    return;
+  }
   if (mode === 'game' && G && G.state === 'play' && rebind < 0) {
     const k = e.key.toLowerCase();
     const lane = keyToLane.get(k);
@@ -3890,6 +5187,7 @@ addEventListener('keydown', e => {
   }
 });
 addEventListener('keyup', e => {
+  if (mode === 'editor' && ed.open) { edKeyup(e); return }
   const i = keyToLane.get(e.key.toLowerCase()); if (i === undefined) return;
   if (mode === 'record' && recording) {
     const press = recordPresses.get(`key:${i}`); recordPresses.delete(`key:${i}`);
@@ -3912,6 +5210,8 @@ document.addEventListener('visibilitychange', () => {
     if (G && G.state === 'play') G.frameNow = last;
   }
 });
-function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'title') drawTitle(now); else if (mode === 'home') drawDisc(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
-syncFullscreenUI(); initMidi(); applyCfg(); renderList(); startTitleAudio(); loadSavedSongs(); requestAnimationFrame(loop);
+function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'title') drawTitle(now); else if (mode === 'home') drawDisc(now); else if (mode === 'editor') edDraw(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
+syncFullscreenUI(); initMidi(); applyCfg(); renderList();
+initializeStartup().catch(startupError);
+requestAnimationFrame(loop);
 })();
