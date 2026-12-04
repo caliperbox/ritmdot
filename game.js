@@ -12,7 +12,7 @@ const NOTE_STYLES = [
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
 const BASE_AUDIO_OFFSET = 150;
 const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, haptics: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
 const signedMs = value => `${value > 0 ? '+' : ''}${value}`;
 function syncOffsetUI() {
@@ -26,6 +26,7 @@ cfg.splashIntensity = Math.max(.25, Math.min(1.75, cfg.splashIntensity));
 if (typeof cfg.hitSfx !== 'boolean') cfg.hitSfx = false;
 if (typeof cfg.missSfx !== 'boolean') cfg.missSfx = true;
 if (typeof cfg.comboFx !== 'boolean') cfg.comboFx = true;
+if (typeof cfg.haptics !== 'boolean') cfg.haptics = true;
 if (typeof cfg.laneAlpha !== 'number' || !Number.isFinite(cfg.laneAlpha)) cfg.laneAlpha = .62;
 cfg.laneAlpha = Math.max(0, Math.min(1, cfg.laneAlpha));
 if (!NOTE_STYLES.some(s => s.id === cfg.noteStyle)) cfg.noteStyle = 'geo';
@@ -3082,7 +3083,12 @@ function bumpCombo(pop) {
     cbAnim = $cb.animate(CB_KF, CB_OPT);
   }
 }
-function hit(n, e) {
+function hapticCue(isHold) {
+  if (!cfg.haptics || typeof navigator.vibrate !== 'function') return;
+  navigator.vibrate(isHold ? 12 : 50);
+}
+function hit(n, e, playerInput = true) {
+  if (playerInput) hapticCue(!!n.dur);
   soundCue('hit');
   bgKick(n.l);
   const ni = n.idx, q = Math.abs(e) <= PW ? 2 : 1;
@@ -3832,7 +3838,7 @@ function drawGame(now) {
   pulseV = Math.max(0, pulseV - s * 3.5);
   drawGameVisualizer(c, w, h, s);
   if (G.state === 'play') {
-    if (G.auto) for (let i = G.ni; i < N; i++) { const n = G.notes[i]; if (n.t > tj) break; if (!n.st) { G.pr[n.l] = 1; hit(n, 0) } }
+    if (G.auto) for (let i = G.ni; i < N; i++) { const n = G.notes[i]; if (n.t > tj) break; if (!n.st) { G.pr[n.l] = 1; hit(n, 0, false) } }
     while (G.ni < N && G.notes[G.ni].t < tj - OKW) { const n = G.notes[G.ni++]; if (!n.st) miss(n, L.ry) }
     if (G.other) {
       const o = G.other;
@@ -4939,12 +4945,13 @@ function drawNotePreview(now) {
   }
   c.globalAlpha = 1;
 }
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
 $('#mpLayout').onclick = () => { cfg.mpFocus = !cfg.mpFocus; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; save() };
 $('#otherVar').onclick = () => { cfg.otherVar = OTHER_VAR_MODES[(OTHER_VAR_MODES.indexOf(cfg.otherVar) + 1) % OTHER_VAR_MODES.length]; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); save() };
 $('#hitSfx').onclick = () => { cfg.hitSfx = !cfg.hitSfx; $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; save() };
+$('#haptics').onclick = () => { cfg.haptics = !cfg.haptics; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; save() };
 $('#perfectSplash').onclick = () => { cfg.perfectSplash = !cfg.perfectSplash; syncNoteCustomUI(); save() };
 $('#splashIntensity').oninput = e => { cfg.splashIntensity = +e.target.value; syncNoteCustomUI(); save() };
 $('#vol').oninput = e => { cfg.vol = +e.target.value; vid.muted = false; vid.volume = cfg.vol * .55 };
