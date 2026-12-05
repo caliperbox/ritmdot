@@ -2896,14 +2896,16 @@ function syncSkipBtn() {
 }
 
 /* ---------- game setup ---------- */
-const COUNTDOWN_STEP_MS = 680, COUNTDOWN_START_SILENCE_MS = 1000;
+const COUNTDOWN_STEP_MS = 680, START_NOTE_LEAD_MS = 1000;
 function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   vid.defaultPlaybackRate = 1; vid.playbackRate = 1;
   stopVictoryAudio();
   cleanupGame(G);
   updateViewportMetrics();
   const vs = variants(s);
-  const parseNotes = chart => chart.map(n => ({ idx: 0, t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t).map((n, idx) => (n.idx = idx, n));
+  const welcomeLessons = welcomeTutorialPending ? buildWelcomeLessons(s) : null;
+  const noteLeadMs = prac || welcomeLessons ? 0 : START_NOTE_LEAD_MS;
+  const parseNotes = chart => chart.map(n => ({ idx: 0, t: n[0] * 60000 / s.bpm + (s.offset || 0) + noteLeadMs, l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t).map((n, idx) => (n.idx = idx, n));
   const notes = parseNotes(vs[vi].chart);
   let other = null;
   if (mpSetup) {
@@ -2934,7 +2936,6 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     };
   }
   const allNotes = other ? notes.concat(other.notes) : notes;
-  const welcomeLessons = welcomeTutorialPending ? buildWelcomeLessons(s) : null;
   welcomeTutorialPending = false;
   const g = G = {
     s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null,
@@ -2947,7 +2948,7 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     otherLabel: other ? (other.remote ? `${other.name.toUpperCase()} · ${other.varName.toUpperCase()}` : `AUTO · ${other.name.toUpperCase()}`) : ''
   };
   updateMpHud();
-  g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
+  g.skipTo = introSkipTarget(s, vs) + noteLeadMs; g.skipped = false; skipBtn().hidden = true; pickBg();
   g.practice = mpSetup ? null : prac; g.auto = false; g.rate = 1; g.scrollMul = 1; $('#practicePanel').hidden = !g.practice; if (g.practice) initPractice(g);
   g.gaps = buildHideGaps(g); g.gi = 0; g.hudOff = false; $game.classList.remove('hudOff');
   P.length = 0; vid.loop = false;
@@ -2960,7 +2961,11 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     if (G === g && Number.isFinite(vid.duration)) g.end = Math.max(g.end, vid.duration * 1000);
     syncAudioOnlyClass();
   }; vid.onerror = null;
-  vid.onended = () => { if (G === g && g.state === 'play') finish() };
+  vid.onended = () => {
+    if (G !== g || g.state !== 'play') return;
+    g.mediaEnded = true;
+    if (g.t >= g.end) finish();
+  };
   if (s.video || videoUrls.has(s.id)) {
     setVideo(s, detail => {
       g.vok = false;
@@ -2988,10 +2993,7 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     else g.timers.push(setTimeout(() => {
       if (G !== g) return;
       el.textContent = ''; el.className = '';
-      g.timers.push(setTimeout(() => {
-        if (G !== g) return;
-        g.state = 'count'; startVideo(g);
-      }, COUNTDOWN_START_SILENCE_MS));
+      g.state = 'count'; startVideo(g);
     }, COUNTDOWN_STEP_MS));
   };
   g.timers.push(setTimeout(step, 450));
@@ -3828,7 +3830,7 @@ function drawGame(now) {
     else if (G.frameNow) G.t += Math.max(0, now - G.frameNow) * (G.rate || 1);
     G.frameNow = now;
     if (G.practice) practiceLoop();
-    if (G.t > G.end + 2500) finish();
+    if (G.t > G.end + (G.mediaEnded ? 0 : 2500)) finish();
     for (let l = 0; l < 4; l++) if (G.holds[l]) {
       pulseNoteViz(l, .52);
       if (G.t - audioOffsetMs() >= G.holds[l].t + G.holds[l].dur) endHold(l, now);
