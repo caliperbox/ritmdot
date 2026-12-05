@@ -84,6 +84,7 @@ footer button:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
 #info>*{animation:up .6s var(--ez) both}#info>*:nth-child(2){animation-delay:.07s}#info>*:nth-child(3){animation-delay:.14s}
 #info h3{font:800 clamp(30px,4vw,60px)/.95 var(--d);letter-spacing:-.04em}
 #info p{color:var(--mute);margin:8px 0 18px;letter-spacing:.14em;text-transform:uppercase;font-size:12px}
+#info p.chartStats{margin:-10px 0 16px;letter-spacing:.08em;font-size:11px}
 .go{display:inline-flex;gap:14px;align-items:center;background:var(--red);color:var(--ink);padding:14px 26px;border-radius:99px;font:800 17px var(--d);transition:transform .3s var(--ez)}
 .go:hover{transform:scale(1.07) rotate(-2deg)}.go span{display:inline-block;transition:transform .3s var(--ez)}.go:hover span{transform:translateX(6px)}
 .best{margin-left:18px;color:var(--mute)}
@@ -155,6 +156,7 @@ footer button:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
 .mpCardHead strong{font:800 20px var(--d)}
 .mpCard .vars{margin:6px 0 0;max-width:none}
 .mpPeerVar{font:800 22px var(--d);color:var(--bone);margin-top:6px}
+.mpVarStats{margin:0;color:var(--mute);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
 .vtag.ready{border-color:#4fe3b0;color:#4fe3b0;opacity:1}
 .mpResults{margin-top:14px;padding:12px 14px;border:1px solid rgba(239,228,208,.22);background:rgba(239,228,208,.04);animation:up .6s var(--ez) 1.35s both}
 .mpResultsHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font:800 16px var(--d);letter-spacing:.04em}
@@ -165,6 +167,7 @@ footer button:focus-visible{outline:2px solid var(--bone);outline-offset:3px}
 .mpCompareRow span{color:var(--mute);text-transform:capitalize}
 .mpCompareRow strong{text-align:right;font:800 13px var(--d);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .mpCompareHead{color:var(--red);font-size:10px;letter-spacing:.1em;text-transform:uppercase}
+.mpRatingHint{margin:10px 0 0;color:var(--mute);font-size:10px;line-height:1.6}
 #mpRequestNotice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0;padding:10px 12px;border:1px solid rgba(255,74,28,.55);background:rgba(255,74,28,.08);font-size:12px}
 #mpRequestNotice button{flex:none;padding:6px 10px;border:1px solid rgba(239,228,208,.35);border-radius:99px;font:500 10px var(--m);letter-spacing:.06em;text-transform:uppercase}
 /* keys & inputs */

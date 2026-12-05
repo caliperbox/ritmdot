@@ -94,7 +94,7 @@
         <h2>Choose a<br><em>scroll speed.</em></h2>
         <p class="welcomeCopy">This changes how far ahead notes appear. Try a value and watch the live preview beside it. You can fine-tune it later in settings.</p>
         <label class="welcomeSpeedLabel" for="welcomeSpeed">scroll speed <strong id="welcomeSpeedValue">1.15×</strong></label>
-        <input id="welcomeSpeed" type="range" min=".75" max="2.25" step=".05">
+        <input id="welcomeSpeed" type="range" min=".5" max="3" step=".05">
         <div id="welcomeSpeedPreview" class="speedPreview down" aria-label="Live scroll speed preview">
           <span class="speedLane"><i></i><b></b></span><span class="speedLane"><i></i><b></b></span>
           <span class="speedLane"><i></i><b></b></span><span class="speedLane"><i></i><b></b></span>
@@ -267,10 +267,12 @@
       <div class="mpCard">
         <div class="mpCardHead"><strong id="mpMeName">You</strong><span id="mpMeReadyTag" class="vtag">choosing</span></div>
         <div id="mpMyVars" class="vars"></div>
+        <p id="mpMyVarStats" class="mpVarStats"></p>
       </div>
       <div class="mpCard">
         <div class="mpCardHead"><strong id="mpPeerName">Partner</strong><span id="mpPeerReadyTag" class="vtag">choosing</span></div>
         <p id="mpPeerVarLabel" class="mpPeerVar">Main</p>
+        <p id="mpPeerVarStats" class="mpVarStats"></p>
       </div>
     </div>
     <p id="mpReadyHint" class="recordHint" role="status"></p>
@@ -460,7 +462,7 @@
   <p class="lbl">audio timing adjustment <span id="offv"></span></p><input id="off" type="range" min="-150" max="150" step="5">
   <p class="settingHelp">The adjustment is added to the built-in +150 ms baseline; 0 leaves that baseline unchanged. Calibration reports the effective offset.</p>
   <button id="calibrateOffset">calibrate offset</button>
-  <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".75" max="2.25" step=".05">
+  <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".5" max="3" step=".05">
   <p class="settingHelp">Change how quickly notes travel.</p>
   <p class="lbl">note haptics</p><button id="haptics">on</button>
   <p class="settingHelp">Vibrate on note hits, with a much shorter pulse when starting a hold note. Requires device and browser vibration support.</p>
@@ -591,6 +593,7 @@
 <script src="songs/mesmerizer.js"></script>
 <script src="songs/crescent.js"></script>
 <script src="songs/kirrie.js"></script>
+<script src="songs/hero.js"></script>
 
 <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.5/peerjs.min.js';document.head.appendChild(s)"></script>
 <script src="game.js"></script>

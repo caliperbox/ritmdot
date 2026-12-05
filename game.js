@@ -64,7 +64,13 @@ const otherVarLabel = v => v === 'left' ? 'left priority' : v === 'right' ? 'rig
 // ---------- variations ----------
 const variants = s => s.variations && s.variations.length ? s.variations : [{ name: 'Main', chart: s.chart }];
 const varIdx = s => Math.min(Math.max(0, cfg.vars[s.id] | 0), variants(s).length - 1);
-const variationNoteCount = (s, i = varIdx(s)) => variants(s)[i].chart.length;
+const variationStats = (s, i = varIdx(s)) => {
+  const chart = variants(s)[i].chart || [], bpm = Number(s.bpm) > 0 ? Number(s.bpm) : 120;
+  const endBeat = chart.reduce((end, note) => Math.max(end, (+note[0] || 0) + (+note[2] || 0)), 0);
+  const duration = endBeat * 60 / bpm;
+  const time = Math.floor(duration), mins = Math.floor(time / 60), secs = String(time % 60).padStart(2, '0');
+  return `${chart.length} notes · ${mins ? `${mins}:${secs}` : `${time}s`} · ${(duration ? chart.length / duration : 0).toFixed(1)} notes/s`;
+};
 const varLabel = (s, i) => variants(s).length > 1 ? ` (${variants(s)[i].name})` : '';
 const bestKey = (s, i) => i ? `${s.id}#${i}` : s.id;
 const vtag = s => variants(s).length > 1 ? `<span class="vtag">${variants(s)[varIdx(s)].name}</span>` : '';
@@ -223,11 +229,25 @@ let mpBoard = {};
 try { mpBoard = JSON.parse(localStorage.ritmMpBoard || '{}') || {} } catch (e) { mpBoard = {} }
 const mpRecent = [];
 const boardEntry = name => { const k = String(name).toLowerCase(); return mpBoard[k] || (mpBoard[k] = { name: String(name), plays: 0, wins: 0, accSum: 0, scoreSum: 0, best: {} }) };
-function logMpMatch(myName, peerName, myAcc, peerAcc, peerScore) {
+function mpMatchRatings(me, peer) {
+  const scoreTotal = Math.max(0, me.score) + Math.max(0, peer.score);
+  const meScoreShare = scoreTotal ? Math.max(0, me.score) / scoreTotal : .5;
+  const rate = (stats, scoreShare) => {
+    const p = Math.max(0, stats.p | 0), o = Math.max(0, stats.o | 0), m = Math.max(0, stats.m | 0);
+    const total = Math.max(1, p + o + m);
+    return ((p + o * .5) / total) * .35
+      + (p / total) * .2
+      + (Math.min(total, Math.max(0, stats.max | 0)) / total) * .2
+      + (1 - m / total) * .15
+      + scoreShare * .1;
+  };
+  return { me: rate(me, meScoreShare), peer: rate(peer, 1 - meScoreShare) };
+}
+function logMpMatch(myName, peerName, myAcc, peerAcc, peerScore, myRating, peerRating) {
   const g = G; if (!g || g.mpLogged) return; g.mpLogged = true;
-  const me = boardEntry(myName), pe = boardEntry(peerName), tie = g.score === peerScore;
+  const me = boardEntry(myName), pe = boardEntry(peerName);
   me.plays++; pe.plays++;
-  if (!tie) (g.score > peerScore ? me : pe).wins++;
+  if (myRating !== peerRating) (myRating > peerRating ? me : pe).wins++;
   me.accSum += myAcc; pe.accSum += peerAcc; me.scoreSum += g.score; pe.scoreSum += peerScore;
   const sid = g.s.id;
   if (!me.best[sid] || g.score > me.best[sid].score) me.best[sid] = { score: Math.round(g.score), acc: myAcc };
@@ -502,6 +522,8 @@ function renderMpReadyBase() {
   });
 
   $('#mpPeerVarLabel').textContent = vs[peerVi] ? vs[peerVi].name : 'Main';
+  $('#mpMyVarStats').textContent = variationStats(s, myVi);
+  $('#mpPeerVarStats').textContent = variationStats(s, peerVi);
   $('#mpReadyBtn').textContent = myReady ? 'unready' : 'ready';
   $('#mpStartNow').hidden = !isHost;
   $('#mpReadyHint').textContent = (mp.hostReady && mp.guestReady)
@@ -698,13 +720,20 @@ function renderMpResultsBanner() {
   const peerAcc = Number.isFinite(pr.acc) ? pr.acc : 1;
   const peerScore = +pr.score || 0;
   const peerMisses = pr.m | 0;
-  const outcome = G.score > peerScore ? 'WIN' : G.score < peerScore ? 'LOSS' : 'TIE';
+  const ratings = mpMatchRatings(
+    { score: G.score, p: G.p, o: G.o, m: G.m, max: G.max },
+    { score: peerScore, p: pr.p, o: pr.o, m: peerMisses, max: pr.max }
+  );
+  const outcome = ratings.me > ratings.peer ? 'WIN' : ratings.me < ratings.peer ? 'LOSS' : 'TIE';
   const myVarName = variants(G.s)[G.vi] ? variants(G.s)[G.vi].name : 'Main';
-  logMpMatch(myName, peerName, myAcc, peerAcc, peerScore);
+  logMpMatch(myName, peerName, myAcc, peerAcc, peerScore, ratings.me, ratings.peer);
   const myRank = myAcc >= .95 ? 'S' : myAcc >= .88 ? 'A' : myAcc >= .75 ? 'B' : myAcc >= .6 ? 'C' : 'D';
   const statRows = [
+    ['match rating', `${(ratings.me * 100).toFixed(2)}%`, `${(ratings.peer * 100).toFixed(2)}%`],
     ['score', Math.round(G.score).toLocaleString(), Math.round(peerScore).toLocaleString()],
     ['accuracy', `${(myAcc * 100).toFixed(2)}%`, `${(peerAcc * 100).toFixed(2)}%`],
+    ['perfects', G.p, pr.p | 0],
+    ['good hits', G.o, pr.o | 0],
     ['misses', G.m, peerMisses],
     ['max combo', G.max, pr.max | 0],
     ['rank', myRank, pr.rank || '—']
@@ -713,7 +742,7 @@ function renderMpResultsBanner() {
     + `<div class="mpResultsSub"><span>You · ${myVarName}</span><span>${peerName} · ${pr.varName || 'Main'}</span></div>`
     + `<div class="mpCompare"><div class="mpCompareRow mpCompareHead"><span>stat</span><strong>you</strong><strong>${peerName}</strong></div>`
     + statRows.map(row => `<div class="mpCompareRow"><span>${row[0]}</span><strong>${row[1]}</strong><strong>${row[2]}</strong></div>`).join('')
-    + `</div>`;
+    + `</div><p class="mpRatingHint">Match rating weights: accuracy 35% · perfects 20% · max combo 20% · misses 15% · score 10%.</p>`;
 }
 $('#openMp').onclick = openMpModal;
 $('#mpBadge').onclick = openMpModal;
@@ -1304,7 +1333,7 @@ function pick(i) {
   const playLabel = mp.role === 'guest'
     ? (mp.requestedSong && mp.requestedSong.id === sel.id ? 'request sent' : 'request')
     : 'play';
-  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM — ${variationNoteCount(sel)} notes</p>${varChips(sel)}<div class="infoActions"><button class="go" id="play">${playLabel} <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${sel.local ? '<button class="var" id="editSelectedSong">edit chart</button>' : ''}${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
+  $('#info').innerHTML = `<h3>${sel.title}</h3><p>${sel.artist} — ${sel.bpm} BPM</p>${varChips(sel)}<p class="chartStats">${variationStats(sel)}</p><div class="infoActions"><button class="go" id="play">${playLabel} <span>▸</span></button>${mpActive() ? '' : '<button class="pracBtn" id="practiceBtn" title="Practice with modifiers">practice</button>'}<button class="var shuffleBtn" id="shufflePick" title="Play random song & variant">shuffle ⇄</button>${sel.local ? '<button class="var" id="editSelectedSong">edit chart</button>' : ''}${em ? `<a class="var impDlBtn" href="${em.url}" download="${em.name}" title="Download extracted music">download ${em.name}</a>` : ''}${b ? `<span class="best">best ${b.score.toLocaleString()} · ${b.rank}</span>` : ''}</div>`;
   $('#play').onclick = play;
   const prBtn = $('#practiceBtn'); if (prBtn) prBtn.onclick = playPractice;
   $('#shufflePick').onclick = shufflePlay;
