@@ -2859,7 +2859,7 @@ function introSkipTarget(s, vs) {
   return Number.isFinite(first) && first > INTRO_SKIP_MIN ? first - INTRO_SKIP_LEAD : 0;
 }
 function canSkipIntro() {
-  return !!(G && mode === 'game' && G.state === 'play' && G.skipTo > 0 && !G.skipped && !(G.other && G.other.remote) && G.t < G.skipTo - 250 && !$('#pause').classList.contains('on'));
+  return !!(G && mode === 'game' && G.state === 'play' && !G.startLeadIn && G.skipTo > 0 && !G.skipped && !(G.other && G.other.remote) && G.t < G.skipTo - 250 && !$('#pause').classList.contains('on'));
 }
 function skipIntro() {
   if (!canSkipIntro()) return false;
@@ -2896,7 +2896,24 @@ function syncSkipBtn() {
 }
 
 /* ---------- game setup ---------- */
-const COUNTDOWN_STEP_MS = 680, START_NOTE_LEAD_MS = 1000;
+const COUNTDOWN_STEP_MS = 680, START_LEAD_IN_MS = 1000;
+function beginStartLeadIn(g, duration, resetTimeline = false) {
+  if (G !== g) return;
+  if (resetTimeline) g.t = -duration;
+  g.startLeadIn = true;
+  g.startLeadInRemaining = duration;
+  g.startLeadInUntil = performance.now() + duration;
+  g.frameNow = performance.now();
+  g.state = 'play';
+  resetVideoClock(g);
+  g.startLeadInTimer = setTimeout(() => {
+    if (G !== g || !g.startLeadIn) return;
+    g.startLeadIn = false; g.startLeadInTimer = null; g.startLeadInRemaining = 0;
+    g.t = 0; g.state = 'count';
+    startVideo(g);
+  }, duration);
+  g.timers.push(g.startLeadInTimer);
+}
 function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   vid.defaultPlaybackRate = 1; vid.playbackRate = 1;
   stopVictoryAudio();
@@ -2904,8 +2921,8 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   updateViewportMetrics();
   const vs = variants(s);
   const welcomeLessons = welcomeTutorialPending ? buildWelcomeLessons(s) : null;
-  const noteLeadMs = prac || welcomeLessons ? 0 : START_NOTE_LEAD_MS;
-  const parseNotes = chart => chart.map(n => ({ idx: 0, t: n[0] * 60000 / s.bpm + (s.offset || 0) + noteLeadMs, l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t).map((n, idx) => (n.idx = idx, n));
+  const startLeadInMs = prac || welcomeLessons ? 0 : START_LEAD_IN_MS;
+  const parseNotes = chart => chart.map(n => ({ idx: 0, t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t).map((n, idx) => (n.idx = idx, n));
   const notes = parseNotes(vs[vi].chart);
   let other = null;
   if (mpSetup) {
@@ -2938,7 +2955,7 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   const allNotes = other ? notes.concat(other.notes) : notes;
   welcomeTutorialPending = false;
   const g = G = {
-    s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null,
+    s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null, startLeadIn: false, startLeadInTimer: null,
     end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, frameNow: 0, ni: 0, state: 'count',
     score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [],
     pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true,
@@ -2948,7 +2965,7 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     otherLabel: other ? (other.remote ? `${other.name.toUpperCase()} · ${other.varName.toUpperCase()}` : `AUTO · ${other.name.toUpperCase()}`) : ''
   };
   updateMpHud();
-  g.skipTo = introSkipTarget(s, vs) + noteLeadMs; g.skipped = false; skipBtn().hidden = true; pickBg();
+  g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
   g.practice = mpSetup ? null : prac; g.auto = false; g.rate = 1; g.scrollMul = 1; $('#practicePanel').hidden = !g.practice; if (g.practice) initPractice(g);
   g.gaps = buildHideGaps(g); g.gi = 0; g.hudOff = false; $game.classList.remove('hudOff');
   P.length = 0; vid.loop = false;
@@ -2993,7 +3010,8 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     else g.timers.push(setTimeout(() => {
       if (G !== g) return;
       el.textContent = ''; el.className = '';
-      g.state = 'count'; startVideo(g);
+      if (!startLeadInMs) { g.state = 'count'; startVideo(g); return }
+      beginStartLeadIn(g, startLeadInMs, true);
     }, COUNTDOWN_STEP_MS));
   };
   g.timers.push(setTimeout(step, 450));
@@ -3149,7 +3167,7 @@ function miss(n, y, reason = '') {
 }
 function press(l, evTime = 0) {
   if (G && G.auto) return;
-  if (G.state !== 'play') return;
+  if (G.state !== 'play' || G.startLeadIn) return;
   G.pr[l] = 1;
   pulseNoteViz(l, .38);
   if (G.other && G.other.remote) mpSend({ type: 'mp_key', l, down: true });
@@ -4350,6 +4368,11 @@ function togglePause(fromButton = false, remote = '') {
     $('#count').textContent = ''; $('#count').className = '';
     $('#pause').classList.add('on');
   } else if (g.state === 'play') {
+    if (g.startLeadIn) {
+      clearTimeout(g.startLeadInTimer);
+      g.startLeadInTimer = null;
+      g.startLeadInRemaining = Math.max(0, g.startLeadInUntil - performance.now());
+    }
     g.state = 'pause'; vid.pause(); resetVideoClock(g); notify('mp_pause'); setNote();
     $('#pause').classList.add('on'); uiSound('confirm');
   } else if ($('#pause').classList.contains('on')) {
@@ -4370,11 +4393,19 @@ function togglePause(fromButton = false, remote = '') {
         el.textContent = ''; el.className = '';
         const resume = () => {
           if (G !== g || !g.resuming) return;
+          if (g.startLeadIn) {
+            const remaining = g.startLeadInRemaining;
+            g.resuming = false;
+            if (remaining > 0) { beginStartLeadIn(g, remaining); return }
+            g.startLeadIn = false; g.startLeadInRemaining = 0; g.t = 0; g.state = 'count';
+            startVideo(g);
+            return;
+          }
           resetVideoClock(g);
           g.frameNow = performance.now();
           g.state = 'play'; g.resuming = false;
         };
-        if (!g.vok) { resume(); return }
+        if (!g.vok || g.startLeadIn) { resume(); return }
         vid.play().then(resume).catch(error => {
           if (G !== g || !g.resuming) return;
           g.resuming = false; g.state = 'pause';
