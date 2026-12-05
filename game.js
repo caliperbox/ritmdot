@@ -3118,6 +3118,7 @@ function hapticCue(isHold) {
   navigator.vibrate(isHold ? 12 : 20);
 }
 function hit(n, e, playerInput = true) {
+  if (playerInput) G.labelsHidden = true;
   if (playerInput) hapticCue(!!n.dur);
   soundCue('hit');
   bgKick(n.l);
@@ -3694,7 +3695,7 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, fading, nowT, pr, 
   }
 
   c.globalCompositeOperation = 'source-over';
-  const laneLabels = lastInputMode === 'midi' ? laneLabelsMidi : laneLabelsKey;
+  const laneLabels = G && G.labelsHidden ? ['', '', '', ''] : lastInputMode === 'midi' ? laneLabelsMidi : laneLabelsKey;
   const recs = getReceptorSprites(rr, isAuto, palette, lw, dpr, noteAlpha, laneLabels);
   for (let l = 0; l < 4; l++) {
     const cx = x0 + (l + .5) * lw, pAmt = pr[l], sc2 = 1 + pul * .05 + pAmt * .16;
