@@ -4521,7 +4521,7 @@ $('#practicePanel').addEventListener('click', e => { const b = e.target.closest(
 $('#practicePanel').addEventListener('change', e => { if (e.target && e.target.blur) e.target.blur() });
 $('#prToggle').onclick = () => { const p = prOn(); if (!p) return; p.open = !p.open; $('#prBody').hidden = !p.open };
 $('#prRate').oninput = e => { const p = prOn(); if (!p) return; p.rate = Math.max(.25, Math.min(2, +e.target.value || 1)); applyPracticeRate(G); syncPracticeUI() };
-$('#prScroll').oninput = e => { const p = prOn(); if (!p) return; p.scroll = Math.max(.5, Math.min(2, +e.target.value || 1)); applyPracticeRate(G); syncPracticeUI() };
+$('#prScroll').oninput = e => { const p = prOn(); if (!p) return; p.scroll = Math.max(.5, Math.min(3, +e.target.value || 1)); applyPracticeRate(G); syncPracticeUI() };
 $('#prSeek').oninput = e => { const p = prOn(); if (!p) return; p.drag = true; $('#prPos').textContent = fmtT(+e.target.value / 1000 * G.end) + ' / ' + fmtT(G.end) };
 $('#prSeek').onchange = e => { const p = prOn(); if (!p) return; p.drag = false; practiceSeek(+e.target.value / 1000 * G.end) };
 $('#prBack').onclick = () => { if (prOn()) practiceSeek(G.t - 5000) };
