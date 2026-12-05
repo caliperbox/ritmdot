@@ -1070,7 +1070,7 @@ function continueWelcomeLesson() {
   const step = () => {
     if (G !== g || !g.resuming) return;
     el.textContent = sequence[index]; el.className = ''; void el.offsetWidth;
-    el.className = 'n' + (sequence[index] === 'GO' ? ' go' : '');
+    el.className = 'n' + (sequence[index] === 'GO' ? ' countGo' : '');
     if (++index < sequence.length) { g.timers.push(setTimeout(step, 620)); return }
     g.timers.push(setTimeout(() => {
       if (G !== g || !g.resuming) return;
@@ -2896,6 +2896,7 @@ function syncSkipBtn() {
 }
 
 /* ---------- game setup ---------- */
+const COUNTDOWN_STEP_MS = 680, COUNTDOWN_START_SILENCE_MS = 1000;
 function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   vid.defaultPlaybackRate = 1; vid.playbackRate = 1;
   stopVictoryAudio();
@@ -2979,13 +2980,19 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   if (cbAnim) { cbAnim.cancel(); cbAnim = null }
   const seq = ['3', '2', '1', 'GO'], el = $('#count'); let i = 0;
   const step = () => {
-    if (G !== g) return; el.textContent = seq[i]; el.className = ''; void el.offsetWidth; el.className = 'n' + (seq[i] === 'GO' ? ' go' : '');
+    if (G !== g) return;
+    el.textContent = seq[i]; el.className = ''; void el.offsetWidth;
+    el.className = 'n' + (seq[i] === 'GO' ? ' countGo' : '');
     pushP({ k: 1, x: W / 2, y: H / 2, l: 0, m: .7, col: seq[i] === 'GO' ? C[0] : '#efe4d0', r: 40, R: Math.min(W, H) * .6, w: 6 }); pulseV = 1;
-    if (++i < seq.length) g.timers.push(setTimeout(step, 680));
+    if (++i < seq.length) g.timers.push(setTimeout(step, COUNTDOWN_STEP_MS));
     else g.timers.push(setTimeout(() => {
       if (G !== g) return;
-      g.state = 'count'; startVideo(g);
-    }, 520));
+      el.textContent = ''; el.className = '';
+      g.timers.push(setTimeout(() => {
+        if (G !== g) return;
+        g.state = 'count'; startVideo(g);
+      }, COUNTDOWN_START_SILENCE_MS));
+    }, COUNTDOWN_STEP_MS));
   };
   g.timers.push(setTimeout(step, 450));
 }
@@ -3003,6 +3010,7 @@ function updateViewportMetrics() {
   gameRectLeft = 0;
 }
 addEventListener('resize', updateViewportMetrics, { passive: true });
+if (window.visualViewport) window.visualViewport.addEventListener('resize', updateViewportMetrics, { passive: true });
 const $jdTxt = document.createTextNode(''), $jdSub = document.createElement('small');
 $jd.textContent = ''; $jd.append($jdTxt, $jdSub);
 let jdAnim = null, cbAnim = null, mileAnim = null, mileTimer = null, lastJdText = '', lastJdSub = '', lastJdCol = '', lastJdGlow = '';
@@ -4352,7 +4360,7 @@ function togglePause(fromButton = false, remote = '') {
     const step = () => {
       if (G !== g || !g.resuming) return;
       el.textContent = sequence[i]; el.className = ''; void el.offsetWidth;
-      el.className = 'n' + (sequence[i] === 'GO' ? ' go' : '');
+      el.className = 'n' + (sequence[i] === 'GO' ? ' countGo' : '');
       if (++i < sequence.length) { g.resumeTimer = setTimeout(step, 680); return }
       g.resumeTimer = setTimeout(() => {
         g.resumeTimer = null;
