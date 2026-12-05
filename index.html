@@ -474,6 +474,15 @@
   <p class="settingHelp">Play another chart variation when one is available.</p>
   <p class="lbl">show fps</p><button id="showFps">off</button>
   <p class="settingHelp">Show the game’s frame rate while playing.</p>
+  <label class="lbl" for="fpsCap">frame rate cap</label>
+  <select id="fpsCap" class="textInput">
+    <option value="0">unlimited</option>
+    <option value="60">60 FPS</option>
+    <option value="90">90 FPS</option>
+    <option value="120">120 FPS</option>
+    <option value="144">144 FPS</option>
+  </select>
+  <p class="settingHelp">Sets the maximum animation frame rate. The actual rate cannot exceed your display or browser’s refresh rate.</p>
   <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
   <p class="settingHelp">Use fullscreen to give the game more screen space.</p>
   <button id="closeSet">done</button>

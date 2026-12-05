@@ -10,9 +10,10 @@ const NOTE_STYLES = [
   { id: 'hex', name: 'Hexagons', desc: 'Tactical sci-fi hex cells' }
 ];
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
+const FPS_CAPS = [0, 60, 90, 120, 144];
 const BASE_AUDIO_OFFSET = 150;
 const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, haptics: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, vars: {}, mpName: '' }, rawCfg || {});
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, haptics: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, fpsCap: 0, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
 const signedMs = value => `${value > 0 ? '+' : ''}${value}`;
 function syncOffsetUI() {
@@ -39,6 +40,7 @@ if (typeof cfg.laneWidth !== 'number' || !Number.isFinite(cfg.laneWidth)) cfg.la
 cfg.laneWidth = Math.max(.6, Math.min(1.5, cfg.laneWidth));
 if (typeof cfg.bgSel !== 'string') cfg.bgSel = 'default';
 cfg.bgShuffle = !!cfg.bgShuffle; cfg.bgReact = cfg.bgReact !== false; cfg.showFps = !!cfg.showFps; cfg.mpFocus = !!cfg.mpFocus;
+if (!FPS_CAPS.includes(cfg.fpsCap)) cfg.fpsCap = 0;
 const coarseMQ = matchMedia('(pointer: coarse)');
 let isCoarse = coarseMQ.matches;
 if (coarseMQ.addEventListener) coarseMQ.addEventListener('change', e => { isCoarse = e.matches; if (typeof updateViewportMetrics === 'function') updateViewportMetrics() });
@@ -4945,7 +4947,7 @@ function drawNotePreview(now) {
   }
   c.globalAlpha = 1;
 }
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; $('#fpsCap').value = cfg.fpsCap; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
 $('#mpLayout').onclick = () => { cfg.mpFocus = !cfg.mpFocus; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; save() };
@@ -4968,6 +4970,7 @@ $('#holdStyleBtn').onclick = () => { cfg.holdStyle = HOLD_STYLES[(HOLD_STYLES.in
 $('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = .6; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
 $('#off').oninput = e => { cfg.off = +e.target.value; syncOffsetUI() };
 $('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×` };
+$('#fpsCap').onchange = e => { cfg.fpsCap = +e.target.value; save() };
 function audioOutputDelay(ctx) { return ctx ? Math.min(300, ((ctx.baseLatency || 0) + (ctx.outputLatency || 0)) * 1000) : 0 }
 function audioEventContextTime(ctx, performanceTime) {
   if (typeof ctx.getOutputTimestamp === 'function') {
@@ -5246,14 +5249,34 @@ addEventListener('keyup', e => {
 });
 
 /* ---------- main loop ---------- */
-let last = performance.now();
+let last = performance.now(), lastRender = 0, nextRenderAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     last = performance.now();
+    lastRender = 0;
+    nextRenderAt = 0;
     if (G && G.state === 'play') G.frameNow = last;
   }
 });
-function loop(now) { fpsTick(now); dt = Math.min(now - last, 50); last = now; if (mode === 'title') drawTitle(now); else if (mode === 'home') drawDisc(now); else if (mode === 'editor') edDraw(now); else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now); if ($noteCustomModal.classList.contains('on')) drawNotePreview(now); requestAnimationFrame(loop) }
+function loop(now) {
+  last = now;
+  const interval = cfg.fpsCap ? 1000 / cfg.fpsCap : 0;
+  if (!interval || !nextRenderAt || now >= nextRenderAt - .1) {
+    dt = lastRender ? Math.min(now - lastRender, 50) : 16;
+    lastRender = now;
+    if (interval) {
+      nextRenderAt = nextRenderAt ? nextRenderAt + interval : now + interval;
+      if (nextRenderAt < now) nextRenderAt = now + interval;
+    } else nextRenderAt = 0;
+    fpsTick(now);
+    if (mode === 'title') drawTitle(now);
+    else if (mode === 'home') drawDisc(now);
+    else if (mode === 'editor') edDraw(now);
+    else if ((mode === 'game' || mode === 'calibration') && G) drawGame(now);
+    if ($noteCustomModal.classList.contains('on')) drawNotePreview(now);
+  }
+  requestAnimationFrame(loop);
+}
 syncFullscreenUI(); initMidi(); applyCfg(); renderList();
 initializeStartup().catch(startupError);
 requestAnimationFrame(loop);
