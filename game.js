@@ -4727,12 +4727,12 @@ function initMidi() {
   });
 }
 
-/* ---------- background images (shown behind audio-only songs) + fps ---------- */
-const bgImages = [{ id: 'default', name: 'default background', url: 'icons/defaultbackground.jpg', builtIn: true }], bgEl = $('#bgImg'), bgOff = { x: 0, y: 0 }, fpsEl = $('#fps');
+/* ---------- background media (shown behind audio-only songs) + fps ---------- */
+const bgMedia = [{ id: 'default', name: 'default background', type: 'image', url: 'icons/defaultbackground.jpg', builtIn: true }], bgEl = $('#bgImg'), bgVideoEl = $('#bgVideo'), bgOff = { x: 0, y: 0 }, fpsEl = $('#fps');
 const BG_DIRS = [[-1, 0], [0, 1], [0, -1], [1, 0]];
 const BG_SHIFT = .004; // fraction of screen height moved per hit (tiny on purpose)
 const AUDIO_EXT = /\.(mp3|ogg|oga|wav|m4a|aac|flac|opus)([?#]|$)/i;
-let bgCur = null, bgLastId = null, bgShown = '', fpsN = 0, fpsT = 0;
+let bgCur = null, bgLastId = null, bgShown = '', bgVideoFailed = false, fpsN = 0, fpsT = 0;
 const isAudioOnly = s => !!s && (AUDIO_EXT.test(s.video || '') || (vid.readyState >= 1 && vid.videoWidth === 0));
 const bgDbP = new Promise(res => {
   try {
@@ -4752,60 +4752,128 @@ async function bgTx(kind, fn) {
   });
 }
 function bgStatus(t) { const el = $('#bgStatus'); if (el) el.textContent = t || '' }
+function formatStorageBytes(bytes) {
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+async function updateBgStorageStatus(pendingBytes = 0) {
+  const el = $('#bgStorageStatus');
+  if (!navigator.storage || typeof navigator.storage.estimate !== 'function') {
+    el.textContent = 'This browser does not report storage usage or limits. Browser storage may still be limited.';
+    return;
+  }
+  try {
+    const estimate = await navigator.storage.estimate();
+    if (!Number.isFinite(estimate.quota) || !Number.isFinite(estimate.usage)) {
+      el.textContent = 'Storage usage estimate is unavailable. The browser may still enforce a storage limit.';
+      return;
+    }
+    const available = Math.max(0, estimate.quota - estimate.usage);
+    el.textContent = `Browser storage: ${formatStorageBytes(estimate.usage)} used of an estimated ${formatStorageBytes(estimate.quota)} quota; about ${formatStorageBytes(available)} available. Limits vary by browser and device.${pendingBytes > available ? ' The selected files exceed this estimate and may not save.' : ''}`;
+  } catch (error) {
+    console.error('Could not estimate browser storage:', error);
+    el.textContent = 'Could not estimate browser storage. The browser may still enforce a storage limit.';
+  }
+}
 function renderBgList() {
   const grid = $('#bgGrid'); if (!grid) return;
-  grid.innerHTML = bgImages.length
-    ? bgImages.map(x => '<div class="bgCard' + (!cfg.bgShuffle && cfg.bgSel === x.id ? ' on' : '') + '" data-id="' + x.id + '" role="button" tabindex="0" style="background-image:url(' + x.url + ')"><span>' + x.name + '</span>' + (x.builtIn ? '' : '<button type="button" class="bgDel" data-del="' + x.id + '" aria-label="Remove image">&times;</button>') + '</div>').join('')
-    : '<p class="recordHint">No images yet. Upload some and they will show behind audio-only songs.</p>';
+  grid.innerHTML = bgMedia.length
+    ? bgMedia.map(x => '<div class="bgCard' + (x.type === 'video' ? ' videoCard' : '') + (!cfg.bgShuffle && cfg.bgSel === x.id ? ' on' : '') + '" data-id="' + x.id + '" role="button" tabindex="0"' + (x.type === 'image' ? ' style="background-image:url(' + x.url + ')"' : '') + '>' + (x.type === 'video' ? 'VIDEO' : '') + '<span>' + x.name + '</span>' + (x.builtIn ? '' : '<button type="button" class="bgDel" data-del="' + x.id + '" aria-label="Remove background">&times;</button>') + '</div>').join('')
+    : '<p class="recordHint">No backgrounds yet. Upload images or videos and they will show behind audio-only songs.</p>';
   $('#bgShuffleBtn').textContent = cfg.bgShuffle ? 'random shuffle: on' : 'random shuffle: off';
   $('#bgReact').checked = cfg.bgReact;
 }
 async function bgAdd(files) {
-  let added = 0, saved = true;
+  let added = 0;
+  const failures = [];
+  const accepted = files.filter(file => /^image\//.test(file.type) || /^video\//.test(file.type));
+  await updateBgStorageStatus(accepted.reduce((total, file) => total + file.size, 0));
   for (const f of files) {
-    if (!/^image\//.test(f.type)) continue;
-    const rec = { id: 'bg-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), name: cleanText(f.name.replace(/\.[^.]+$/, '')) || 'image', blob: f };
-    try { await bgTx('readwrite', st => st.put(rec)) } catch (error) { saved = false; console.error('Could not store background image:', error) }
-    bgImages.push({ id: rec.id, name: rec.name, url: URL.createObjectURL(f) });
+    const type = f.type.startsWith('video/') ? 'video' : f.type.startsWith('image/') ? 'image' : null;
+    if (!type) continue;
+    const rec = { id: 'bg-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), name: cleanText(f.name.replace(/\.[^.]+$/, '')) || type, type, blob: f };
+    let saved = true;
+    try { await bgTx('readwrite', st => st.put(rec)) } catch (error) {
+      saved = false;
+      console.error(`Could not store background ${type}:`, error);
+      failures.push(`${rec.name}: ${error.name === 'QuotaExceededError' ? 'browser storage limit reached' : 'could not save to browser storage'}`);
+    }
+    bgMedia.push({ id: rec.id, name: rec.name, type, url: URL.createObjectURL(f) });
     if (!cfg.bgSel) cfg.bgSel = rec.id;
     added++;
+    if (!saved) bgStatus('Some files are available for this session only because browser storage failed.');
   }
-  save(); renderBgList();
-  bgStatus(!added ? 'No image files found.' : saved ? 'Added ' + added + ' image' + (added > 1 ? 's' : '') + '.' : 'Added, but browser storage failed - they will be gone after a reload.');
+  save(); renderBgList(); await updateBgStorageStatus();
+  if (!added) bgStatus('Choose image or video files supported by your browser.');
+  else if (failures.length) bgStatus(`Added ${added} background${added > 1 ? 's' : ''}, but some will only be available until reload. ${failures.join('; ')}.`);
+  else bgStatus(`Added ${added} background${added > 1 ? 's' : ''}.`);
 }
 async function bgRemove(id) {
-  const i = bgImages.findIndex(x => x.id === id); if (i < 0) return;
-  URL.revokeObjectURL(bgImages[i].url); bgImages.splice(i, 1);
-  if (bgCur && bgCur.id === id) bgCur = null;
-  try { await bgTx('readwrite', st => st.delete(id)) } catch (error) { console.error('Could not delete background image:', error) }
-  if (cfg.bgSel === id) cfg.bgSel = bgImages.length ? bgImages[0].id : null;
-  save(); renderBgList();
+  const i = bgMedia.findIndex(x => x.id === id); if (i < 0) return;
+  const removedUrl = bgMedia[i].url;
+  const wasCurrent = bgCur && bgCur.id === id;
+  if (wasCurrent) {
+    bgCur = null; bgShown = ''; hideHomeBg();
+  }
+  URL.revokeObjectURL(removedUrl); bgMedia.splice(i, 1);
+  if (wasCurrent && mode === 'game' && G && isAudioOnly(G.s)) { pickBg(); showBgMedia() }
+  try { await bgTx('readwrite', st => st.delete(id)) } catch (error) {
+    console.error('Could not delete background media:', error);
+    bgStatus('Removed for this session, but could not delete it from browser storage.');
+  }
+  if (cfg.bgSel === id) cfg.bgSel = bgMedia.length ? bgMedia[0].id : null;
+  save(); renderBgList(); await updateBgStorageStatus();
 }
 async function bgLoad() {
   try {
     const rows = await bgTx('readonly', st => st.getAll());
-    for (const row of rows || []) if (row.blob && !bgImages.some(x => x.id === row.id)) bgImages.push({ id: row.id, name: row.name, url: URL.createObjectURL(row.blob) });
-    if (!bgImages.some(x => x.id === cfg.bgSel)) cfg.bgSel = bgImages[0].id;
+    for (const row of rows || []) if (row.blob && !bgMedia.some(x => x.id === row.id)) bgMedia.push({ id: row.id, name: row.name, type: row.type || (row.blob.type && row.blob.type.startsWith('video/') ? 'video' : 'image'), url: URL.createObjectURL(row.blob) });
+    if (!bgMedia.some(x => x.id === cfg.bgSel)) cfg.bgSel = bgMedia[0].id;
   } catch (error) { console.error('Could not load background images:', error) }
-  renderBgList();
+  renderBgList(); await updateBgStorageStatus();
   if (mode === 'home') syncHomeBg();
 }
 function pickBg() {
   bgOff.x = bgOff.y = 0; bgCur = null;
-  let pool = cfg.bgShuffle ? bgImages.slice() : bgImages.filter(x => x.id === cfg.bgSel);
+  let pool = cfg.bgShuffle ? bgMedia.slice() : bgMedia.filter(x => x.id === cfg.bgSel);
   if (cfg.bgShuffle && pool.length > 1) pool = pool.filter(x => x.id !== bgLastId);
   if (pool.length) { bgCur = pool[Math.floor(Math.random() * pool.length)]; bgLastId = bgCur.id }
 }
-function showHomeBg() {
+function showBgMedia() {
   if (!bgCur) pickBg();
   if (!bgCur) { hideHomeBg(); return }
-  if (bgShown !== bgCur.id) { bgShown = bgCur.id; bgEl.style.backgroundImage = 'url("' + bgCur.url + '")' }
-  bgEl.style.transform = '';
-  bgEl.classList.add('on');
+  const isVideo = bgCur.type === 'video';
+  if (bgShown !== bgCur.id) {
+    bgShown = bgCur.id;
+    bgVideoFailed = false;
+    bgEl.style.transform = ''; bgVideoEl.style.transform = '';
+    if (isVideo) {
+      bgVideoEl.pause(); bgVideoEl.src = bgCur.url; bgVideoEl.load();
+    } else {
+      bgVideoEl.pause(); bgVideoEl.removeAttribute('src'); bgVideoEl.load();
+      bgEl.style.backgroundImage = 'url("' + bgCur.url + '")';
+    }
+  }
+  bgVideoEl.muted = true; bgVideoEl.volume = 0;
+  bgVideoEl.classList.toggle('on', isVideo);
+  bgEl.classList.toggle('on', !isVideo);
+  if (isVideo && bgVideoEl.paused && !bgVideoFailed) {
+    const activeId = bgCur.id;
+    bgVideoEl.play().catch(error => {
+      if (bgShown !== activeId) return;
+      bgVideoFailed = true;
+      console.error('Could not play muted background video:', error);
+      bgStatus('Could not play the selected background video. Its format may not be supported by this browser.');
+    });
+  }
 }
+function showHomeBg() { showBgMedia() }
 function hideHomeBg() {
   bgEl.classList.remove('on');
+  bgVideoEl.classList.remove('on');
+  bgVideoEl.pause();
   bgEl.style.transform = '';
+  bgVideoEl.style.transform = '';
 }
 function syncHomeBg() {
   if (mode === 'home' && isAudioOnly(sel)) { pickBg(); showHomeBg() }
@@ -4820,16 +4888,16 @@ function bgKick(l) {
 let bgIdle = true;
 function updateBg(s) {
   const show = !!(bgCur && mode === 'game' && G && isAudioOnly(G.s));
-  if (!show) { if (bgEl.classList.contains('on')) { bgEl.classList.remove('on'); bgEl.style.transform = ''; bgIdle = true } return }
-  if (bgShown !== bgCur.id) { bgShown = bgCur.id; bgEl.style.backgroundImage = 'url("' + bgCur.url + '")'; bgIdle = false }
-  if (!bgEl.classList.contains('on')) { bgEl.classList.add('on'); bgIdle = false }
+  if (!show) { if (bgEl.classList.contains('on') || bgVideoEl.classList.contains('on')) { hideHomeBg(); bgIdle = true } return }
+  showBgMedia();
+  const active = bgCur.type === 'video' ? bgVideoEl : bgEl;
   if (Math.abs(bgOff.x) > .05 || Math.abs(bgOff.y) > .05) {
     const k = Math.exp(-s * 7); bgOff.x *= k; bgOff.y *= k;
-    bgEl.style.transform = 'translate3d(' + bgOff.x.toFixed(1) + 'px,' + bgOff.y.toFixed(1) + 'px,0) scale(1.06)';
+    active.style.transform = 'translate3d(' + bgOff.x.toFixed(1) + 'px,' + bgOff.y.toFixed(1) + 'px,0) scale(1.06)';
     bgIdle = false;
   } else if (!bgIdle) {
     bgOff.x = 0; bgOff.y = 0;
-    bgEl.style.transform = 'translate3d(0,0,0) scale(1.06)';
+    active.style.transform = 'translate3d(0,0,0) scale(1.06)';
     bgIdle = true;
   }
 }
@@ -4842,19 +4910,19 @@ function syncFps() {
   fpsEl.hidden = !cfg.showFps; fpsEl.textContent = '-- FPS'; fpsN = 0; fpsT = 0;
   $('#showFps').textContent = cfg.showFps ? 'on' : 'off';
 }
-function openBgCustom() { renderBgList(); bgStatus(''); $('#bgCustomModal').classList.add('on') }
+function openBgCustom() { renderBgList(); bgStatus(''); updateBgStorageStatus(); $('#bgCustomModal').classList.add('on') }
 function closeBgCustom() { $('#bgCustomModal').classList.remove('on'); save() }
 $('#openBgCustom').onclick = openBgCustom;
 $('#closeBgCustom').onclick = closeBgCustom;
 $('#showFps').onclick = () => { cfg.showFps = !cfg.showFps; syncFps(); save() };
 $('#bgFile').onchange = async () => { const files = [...$('#bgFile').files]; $('#bgFile').value = ''; await bgAdd(files) };
-$('#bgShuffleBtn').onclick = () => { cfg.bgShuffle = !cfg.bgShuffle; save(); renderBgList() };
+$('#bgShuffleBtn').onclick = () => { cfg.bgShuffle = !cfg.bgShuffle; save(); renderBgList(); syncHomeBg() };
 $('#bgReact').onchange = e => { cfg.bgReact = e.target.checked; save() };
 $('#bgGrid').onclick = e => {
   const del = e.target.closest('[data-del]');
   if (del) { bgRemove(del.dataset.del); return }
   const card = e.target.closest('.bgCard'); if (!card) return;
-  cfg.bgSel = card.dataset.id; cfg.bgShuffle = false; save(); renderBgList();
+  cfg.bgSel = card.dataset.id; cfg.bgShuffle = false; save(); renderBgList(); syncHomeBg();
 };
 $('#bgGrid').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.bgCard')) { e.preventDefault(); e.target.click() } };
 syncFps(); renderBgList(); const bgReady = bgLoad();

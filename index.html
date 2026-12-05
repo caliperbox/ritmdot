@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="style.css"></head>
 <body class="loading">
 <video id="vid" playsinline webkit-playsinline muted preload="auto"></video>
+<video id="bgVideo" playsinline webkit-playsinline muted loop preload="none" aria-hidden="true"></video>
 <audio id="titleAudio" src="vids/Drum Solos.mp3" preload="auto" loop></audio>
 <div id="bgImg"></div>
 
@@ -469,8 +470,8 @@
   <p class="settingHelp">Middle-scroll priority keeps your chart centered and makes your partner’s chart smaller.</p>
   <p class="lbl">note style · <span id="noteStyleLabel">Geometry</span></p><button id="openNoteCustom">customize notes ▸</button>
   <p class="settingHelp">Change note shapes, size, effects and lane appearance.</p>
-  <p class="lbl">background images (audio-only songs)</p><button id="openBgCustom">customize background &#9656;</button>
-  <p class="settingHelp">Choose images to show behind songs that have no video.</p>
+  <p class="lbl">background media (audio-only songs)</p><button id="openBgCustom">customize background &#9656;</button>
+  <p class="settingHelp">Choose images or muted videos to show behind songs that have no video.</p>
   <p class="lbl">other chart variant (solo)</p><button id="otherVar">off</button>
   <p class="settingHelp">Play another chart variation when one is available.</p>
   <p class="lbl">show fps</p><button id="showFps">off</button>
@@ -516,11 +517,12 @@
   <div class="box wide">
     <p class="calibrationEyebrow">visual customization</p>
     <h2>background</h2>
-    <p class="recordHint">Images replace the video when a song is audio only (mp3, ogg, wav...). They are stored in your browser (IndexedDB) and survive reloads. Click an image to use it, or turn on random shuffle.</p>
-    <label class="lbl" for="bgFile">add images</label><input id="bgFile" type="file" accept="image/*" multiple>
+    <p class="recordHint">Images or muted looping videos replace the background when a song is audio only. Files are stored in this browser and survive reloads. Click a preview to use it, or turn on random shuffle.</p>
+    <label class="lbl" for="bgFile">add images or videos</label><input id="bgFile" type="file" accept="image/*,video/*" multiple>
     <div id="bgGrid" class="bgGrid"></div>
     <div class="recordActions"><button id="bgShuffleBtn">random shuffle: off</button></div>
-    <label class="bgCheck"><input type="checkbox" id="bgReact"> shift image with note direction</label>
+    <label class="bgCheck"><input type="checkbox" id="bgReact"> shift background with note direction</label>
+    <p id="bgStorageStatus" class="recordHint" role="status"></p>
     <p id="bgStatus" class="recordHint" role="status"></p>
     <button id="closeBgCustom">done</button>
   </div>
