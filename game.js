@@ -3352,6 +3352,7 @@ function perfectSplash(l, scale, o) {
     const a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.9, sp = (180 + Math.random() * 1000) * scale;
     push({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .35 + Math.random() * .55, col: Math.random() < .3 ? '#fff' : col, s: 1 + Math.random() * 3 });
   }
+  push({ k: 1, x, y, l: 0, m: .45, col, r: R * .3, R: R * .95, w: 4 });
   push({ k: 3, x, y, l: 0, m: .3, col, R: R * 2.6 });
   push({ k: 2, x, y, l: 0, m: .55, col, R: R * 2.6, rot: Math.random() * 6 });
   push({ k: 3, x, y, l: 0, m: .16, col: '#fff', R: R * 1.1 });
@@ -3866,9 +3867,9 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, fading, nowT, pr, 
     const pulse = .5 + .5 * Math.sin(nowT * .028 + l * 1.4);
     const pulseW = holdBaseW * (1 + .09 * Math.sin(nowT * .028 + l * 1.4));
     const glowAmt = Math.min(1.5, cfg.noteGlow), fxAlpha = e * noteAlpha * (isAuto ? .55 : 1);
-    if (glowAmt > 0) drawHoldBody(c, x, ry, tailY, pulseW * 1.48, col, .24 * fxAlpha * Math.min(1.2, glowAmt), h);
-    drawHoldBody(c, x, ry, tailY, pulseW, col, .8 * e * noteAlpha, h);
-    drawHoldBody(c, x, ry, tailY, pulseW * (cfg.holdStyle === 'striped' ? .84 : .38), '#fff', (.34 + .18 * pulse) * fxAlpha, h);
+    if (glowAmt > 0) drawHoldBody(c, x, ry, tailY, holdBaseW * 1.48, col, .24 * fxAlpha * Math.min(1.2, glowAmt), h);
+    drawHoldBody(c, x, ry, tailY, holdBaseW, col, .8 * e * noteAlpha, h);
+    drawHoldBody(c, x, ry, tailY, holdBaseW * (cfg.holdStyle === 'striped' ? .84 : .38), '#fff', (.34 + .18 * pulse) * fxAlpha, h);
     const len = Math.abs(tailY - ry);
     if (len > 10) {
       const spacing = Math.max(24, pulseW * 1.12), phase = ((nowT * .34) % spacing + spacing) % spacing;
