@@ -12,8 +12,12 @@ const NOTE_STYLES = [
 const HOLD_STYLES = ['solid', 'striped', 'taper'];
 const FPS_CAPS = [0, 60, 90, 120, 144];
 const BASE_AUDIO_OFFSET = 150;
-const rawCfg = JSON.parse(localStorage.ritmCfg || 'null');
-const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, haptics: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, fpsCap: 0, vars: {}, mpName: '' }, rawCfg || {});
+function safeJsonGet(key, fallback) {
+  try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback }
+  catch (e) { console.error(`Could not parse ${key}:`, e); return fallback }
+}
+const rawCfg = safeJsonGet('ritmCfg', null);
+const cfg = Object.assign({ keys: ['a', 's', 'k', 'l'], midi: [null, null, null, null], vol: .8, dim: .35, laneAlpha: .62, off: 0, offVer: 1, speed: 1.15, down: true, otherVar: 'off', mpFocus: false, perfectSplash: true, splashIntensity: .6, hitSfx: false, missSfx: true, comboFx: true, haptics: true, touchHitbox: 0, autoFs: true, noteStyle: 'geo', noteScale: 1, noteGlow: 1, holdStyle: 'solid', laneWidth: 1, bgSel: null, bgShuffle: false, bgReact: true, showFps: false, fpsCap: 0, vars: {}, mpName: '' }, rawCfg || {});
 const audioOffsetMs = () => BASE_AUDIO_OFFSET + cfg.off;
 const signedMs = value => `${value > 0 ? '+' : ''}${value}`;
 function syncOffsetUI() {
@@ -39,6 +43,9 @@ if (!HOLD_STYLES.includes(cfg.holdStyle)) cfg.holdStyle = 'solid';
 if (typeof cfg.laneWidth !== 'number' || !Number.isFinite(cfg.laneWidth)) cfg.laneWidth = 1;
 cfg.laneWidth = Math.max(.6, Math.min(1.5, cfg.laneWidth));
 if (typeof cfg.bgSel !== 'string') cfg.bgSel = 'default';
+if (typeof cfg.touchHitbox !== 'number' || !Number.isFinite(cfg.touchHitbox)) cfg.touchHitbox = 0;
+cfg.touchHitbox = Math.max(0, Math.min(1, cfg.touchHitbox));
+cfg.autoFs = cfg.autoFs !== false;
 cfg.bgShuffle = !!cfg.bgShuffle; cfg.bgReact = cfg.bgReact !== false; cfg.showFps = !!cfg.showFps; cfg.mpFocus = !!cfg.mpFocus;
 if (!FPS_CAPS.includes(cfg.fpsCap)) cfg.fpsCap = 0;
 const coarseMQ = matchMedia('(pointer: coarse)');
@@ -46,8 +53,8 @@ let isCoarse = coarseMQ.matches;
 if (coarseMQ.addEventListener) coarseMQ.addEventListener('change', e => { isCoarse = e.matches; if (typeof updateViewportMetrics === 'function') updateViewportMetrics() });
 if (!Array.isArray(cfg.midi) || cfg.midi.length !== 4) cfg.midi = [null, null, null, null];
 cfg.midi = cfg.midi.map(n => Number.isInteger(n) && n >= 0 && n <= 127 ? n : null);
-const best = JSON.parse(localStorage.ritmBest || '{}');
-const save = () => { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) };
+const best = safeJsonGet('ritmBest', {});
+const save = () => { try { localStorage.ritmCfg = JSON.stringify(cfg); localStorage.ritmBest = JSON.stringify(best) } catch (e) { console.error('Could not save settings:', e) } };
 if (rawCfg && !rawCfg.offVer) {
   if (cfg.off > 0) cfg.off = Math.max(-150, Math.min(150, Math.round((cfg.off - BASE_AUDIO_OFFSET) / 5) * 5));
   cfg.offVer = 1;
@@ -57,6 +64,7 @@ const ease = p => 1 - Math.pow(1 - p, 3), pad = n => String(n).padStart(2, '0');
 const RITM_PATCHED = true;
 const MIME = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', mov: 'video/quicktime', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4' };
 const cleanText = x => String(x == null ? '' : x).replace(/[<>&"'`\\]/g, '').trim().slice(0, 60);
+const escHtml = x => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const isLink = u => /^https?:\/\//i.test(u);
 const OTHER_VAR_MODES = ['off', 'right', 'left'];
 const otherVarLabel = v => v === 'left' ? 'left priority' : v === 'right' ? 'right priority' : 'off';
@@ -149,6 +157,7 @@ function startVideo(g, tries = 0) {
   if (ctxA && ctxA.state !== 'running') ctxA.resume().catch(() => {});
   vid.play().then(() => {
     if (G !== g) return;
+    if (g.state === 'pause' || g.resuming) { vid.pause(); return }
     g.frameNow = performance.now(); g.state = 'play'; vid.muted = false;
     $('#ttl').textContent = `${g.s.title} — ${g.s.artist}${varLabel(g.s, g.vi)}`;
   }).catch(error => {
@@ -268,9 +277,9 @@ function renderMpBoard() {
   let h = '<h5>party leaderboard</h5><div class="mbRow mbHead"><span></span><span>player</span><span>record</span><span>avg acc</span><span>best here</span></div>';
   h += rows.map((r, i) => {
     const b = sid && r.best[sid] ? r.best[sid].score.toLocaleString() : '-';
-    return '<div class="mbRow"><b>' + (i + 1) + '</b><span>' + r.name + '</span><em>' + r.wins + 'W / ' + r.plays + '</em><em>' + (r.plays ? (r.accSum / r.plays * 100).toFixed(1) : '--') + '%</em><strong>' + b + '</strong></div>';
+    return '<div class="mbRow"><b>' + (i + 1) + '</b><span>' + escHtml(r.name) + '</span><em>' + r.wins + 'W / ' + r.plays + '</em><em>' + (r.plays ? (r.accSum / r.plays * 100).toFixed(1) : '--') + '%</em><strong>' + b + '</strong></div>';
   }).join('');
-  if (mpRecent.length) h += '<h5>recent matches</h5>' + mpRecent.slice(0, 4).map(m => '<div class="mbRecent"><span>' + m.title + '</span><em>' + m.me + ' ' + m.ms.toLocaleString() + ' - ' + m.ps.toLocaleString() + ' ' + m.peer + '</em></div>').join('');
+  if (mpRecent.length) h += '<h5>recent matches</h5>' + mpRecent.slice(0, 4).map(m => '<div class="mbRecent"><span>' + escHtml(m.title) + '</span><em>' + escHtml(m.me) + ' ' + m.ms.toLocaleString() + ' - ' + m.ps.toLocaleString() + ' ' + escHtml(m.peer) + '</em></div>').join('');
   el.innerHTML = h; el.hidden = false;
 }
 function syncMpBadge() {
@@ -569,7 +578,7 @@ function updateMpHud() {
   const el = $('#mpHud');
   if (!G || !G.other || !G.other.remote) { el.hidden = true; return }
   el.hidden = false;
-  el.innerHTML = `<small>${G.other.name}</small>${Math.round(mp.peerScore).toLocaleString()} · ${mp.peerAcc.toFixed(1)}%`;
+  el.innerHTML = `<small>${escHtml(G.other.name)}</small>${Math.round(mp.peerScore).toLocaleString()} · ${mp.peerAcc.toFixed(1)}%`;
 }
 function handleMpMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
@@ -687,7 +696,11 @@ function handleMpMessage(msg) {
     mpXferUI(false);
   } else if (msg.type === 'mp_xfer_chunk') {
     const x = mp.xfer; if (!x || x.id !== msg.id) return;
-    const u8 = toU8(msg.data); x.parts.push(u8); x.got += u8.length;
+    const u8 = toU8(msg.data);
+    if (x.got + u8.length > 262144000 || (x.size && x.got + u8.length > x.size + 4096)) {
+      mp.xfer = null; mp.xferErr = true; mpXferUI(false); mpSend({ type: 'mp_xfer_fail', id: msg.id }); return;
+    }
+    x.parts.push(u8); x.got += u8.length;
     if ((++x.n & 15) === 0) mpXferUI(false);
   } else if (msg.type === 'mp_xfer_end') {
     finishMpXfer(msg.id);
@@ -710,7 +723,7 @@ function renderMpResultsBanner() {
   if (!wrap || !G || !G.other || !G.other.remote) return;
   const pr = mp.peerResult;
   if (!pr) {
-    wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${G.other.name}</span><em>FINISHING…</em></div><div class="mpResultsSub"><span>${Math.round(mp.peerScore).toLocaleString()} pts</span><span>${mp.peerAcc.toFixed(1)}%</span></div>`;
+    wrap.innerHTML = `<div class="mpResultsHead"><span>vs ${escHtml(G.other.name)}</span><em>FINISHING…</em></div><div class="mpResultsSub"><span>${Math.round(mp.peerScore).toLocaleString()} pts</span><span>${mp.peerAcc.toFixed(1)}%</span></div>`;
     return;
   }
   const rawMe = mp.myName || (mp.role === 'host' ? 'Host' : 'Guest');
@@ -738,10 +751,10 @@ function renderMpResultsBanner() {
     ['max combo', G.max, pr.max | 0],
     ['rank', myRank, pr.rank || '—']
   ];
-  wrap.innerHTML = `<div class="mpResultsHead"><span>match vs ${peerName}</span><em>${outcome}</em></div>`
-    + `<div class="mpResultsSub"><span>You · ${myVarName}</span><span>${peerName} · ${pr.varName || 'Main'}</span></div>`
-    + `<div class="mpCompare"><div class="mpCompareRow mpCompareHead"><span>stat</span><strong>you</strong><strong>${peerName}</strong></div>`
-    + statRows.map(row => `<div class="mpCompareRow"><span>${row[0]}</span><strong>${row[1]}</strong><strong>${row[2]}</strong></div>`).join('')
+  wrap.innerHTML = `<div class="mpResultsHead"><span>match vs ${escHtml(peerName)}</span><em>${outcome}</em></div>`
+    + `<div class="mpResultsSub"><span>You · ${escHtml(myVarName)}</span><span>${escHtml(peerName)} · ${escHtml(pr.varName || 'Main')}</span></div>`
+    + `<div class="mpCompare"><div class="mpCompareRow mpCompareHead"><span>stat</span><strong>you</strong><strong>${escHtml(peerName)}</strong></div>`
+    + statRows.map(row => `<div class="mpCompareRow"><span>${row[0]}</span><strong>${escHtml(row[1])}</strong><strong>${escHtml(row[2])}</strong></div>`).join('')
     + `</div><p class="mpRatingHint">Match rating weights: accuracy 35% · perfects 20% · max combo 20% · misses 15% · score 10%.</p>`;
 }
 $('#openMp').onclick = openMpModal;
@@ -1032,7 +1045,7 @@ document.querySelectorAll('[data-scroll-direction]').forEach(button => button.ad
   uiSound('confirm');
 }));
 function startWelcomeTutorial() {
-  const song = S.find(item => item.title.toLowerCase() === 'tutorial');
+  const song = S.find(item => (item.id && item.id.toLowerCase() === 'tutorial') || (item.title && item.title.toLowerCase() === 'tutorial'));
   if (!song) {
     $('#welcomeTutorialError').textContent = 'The tutorial chart is unavailable. Continue to your settings instead.';
     $('#welcomeTutorialError').hidden = false;
@@ -1052,24 +1065,74 @@ function startWelcomeTutorial() {
   });
 }
 $('#welcomeStartTutorial').onclick = startWelcomeTutorial;
+function clearHeldInputs(g = G) {
+  touchPointers.clear(); keyboardLanesDown.clear(); midiLanesDown.clear();
+  if (g && g.hd) { g.hd[0] = g.hd[1] = g.hd[2] = g.hd[3] = 0 }
+}
 function buildWelcomeLessons(song) {
-  const chart = variants(song)[0].chart.slice().sort((a, b) => a[0] - b[0]);
-  const beatMs = 60000 / song.bpm, toMs = beat => beat * beatMs + (song.offset || 0);
-  const firstNote = chart[0] ? toMs(chart[0][0]) : 5000;
-  const firstHold = chart.find(note => note[2] > 0);
-  const lastEarlyNote = chart[Math.min(5, chart.length - 1)];
-  const holdAt = firstHold ? toMs(firstHold[0]) : firstNote + 10000;
-  return [
-    { at: 900, title: 'Four lanes. Four keys.', copy: `Each column is a lane. Your keys are ${cfg.keys.map(key => key.toUpperCase()).join(', ')} from left to right. No need to press anything yet; just get your bearings.` },
-    { at: Math.max(1400, firstNote - (APP / cfg.speed + 800)), title: 'Watch the notes travel.', copy: 'The notes move toward the glowing strumline. Let them come to you; the scroll speed only changes how early they appear.' },
-    { at: lastEarlyNote ? toMs(lastEarlyNote[0]) + 400 : firstNote + 3500, title: 'Tap when they meet the line.', copy: 'Press the matching lane key as a note reaches the line. A clean hit builds your combo; timing feedback appears beside the playfield.' },
-    { at: Math.max(firstNote + 5000, holdAt - (APP / cfg.speed + 500)), title: 'Some notes ask you to hold.', copy: 'For a long note, press as it reaches the line and keep the lane held for its tail. Release when the tail passes.' },
-    { at: holdAt + 1800, title: "That's the core loop.", copy: 'Read the lane, meet the note at the line, and keep a hold pressed until it ends. You can change your scroll speed and direction next.', finish: true }
+  const chart = (variants(song)[0].chart || []).slice().sort((a, b) => (+a[0] || 0) - (+b[0] || 0));
+  const bpm = Number(song.bpm) > 0 ? Number(song.bpm) : 120;
+  const beatMs = 60000 / bpm, toMs = beat => (+beat || 0) * beatMs + (song.offset || 0) + audioOffsetMs();
+  const approach = APP / Math.max(.5, cfg.speed || 1);
+  const firstNote = chart[0] ? toMs(chart[0][0]) : 3500;
+  const firstHold = chart.find(note => (+note[2] || 0) > 0);
+  const holdStart = firstHold ? toMs(firstHold[0]) : null;
+  const holdDur = firstHold ? (+firstHold[2] || 0) * beatMs : 0;
+  const lastNote = chart[chart.length - 1];
+  const lastEnd = lastNote ? toMs((+lastNote[0] || 0) + (+lastNote[2] || 0)) : firstNote + 6000;
+  const keysLabel = cfg.keys.map(key => key.toUpperCase()).join(', ');
+  const touchTip = isCoarse ? ' You can also tap directly inside each lane.' : '';
+  const leadStart = -Math.max(START_LEAD_IN_MS, Math.ceil(approach + 150));
+
+  const lessons = [
+    {
+      at: Math.max(leadStart + 250, Math.min(800, firstNote - approach * 0.92)),
+      title: 'Four lanes. Four keys.',
+      copy: `Each column is a lane. Your keys are ${keysLabel} from left to right.${touchTip} No need to press anything yet—get your bearings.`
+    },
+    {
+      at: firstNote - Math.min(540, approach * 0.5),
+      title: 'Tap when they meet the line.',
+      copy: `Notes travel toward the glowing strumline. Press the matching lane key as each note reaches the line.${touchTip} Clean hits build your combo.`
+    }
   ];
+
+  if (holdStart !== null && holdStart - lessons[1].at >= 700) {
+    lessons.push({
+      at: holdStart - Math.min(560, approach * 0.5),
+      title: 'Some notes ask you to hold.',
+      copy: 'For a long note, press as the head reaches the line and keep holding until the tail passes, then release.'
+    });
+    lessons.push({
+      at: Math.min(lastEnd + 800, holdStart + holdDur + 1200),
+      title: "That's the core loop.",
+      copy: 'Read the lane, meet the note at the line, and hold long notes to the end. Next you can dial in scroll speed and direction.',
+      finish: true
+    });
+  } else {
+    lessons.push({
+      at: Math.max(firstNote + 2500, Math.min(lastEnd + 600, firstNote + 6500)),
+      title: "That's the core loop.",
+      copy: 'Read the lane and tap each note as it meets the line. Next you can dial in your scroll speed and direction.',
+      finish: true
+    });
+  }
+
+  for (let i = 1; i < lessons.length; i++) {
+    if (lessons[i].at < lessons[i - 1].at + 600) lessons[i].at = lessons[i - 1].at + 600;
+  }
+  return lessons;
 }
 function pauseForWelcomeLesson(g, lesson) {
   if (G !== g || g.state !== 'play') return;
+  if (g.startLeadIn && g.startLeadInTimer) {
+    clearTimeout(g.startLeadInTimer);
+    g.startLeadInTimer = null;
+    g.startLeadInRemaining = Math.max(0, g.startLeadInUntil - performance.now());
+  }
   g.state = 'pause';
+  g.intro = 1;
+  clearHeldInputs(g);
   vid.pause();
   resetVideoClock(g);
   $('#welcomeLessonStep').textContent = `PAUSE ${String(g.welcomeLessonIndex).padStart(2, '0')}`;
@@ -1081,6 +1144,9 @@ function pauseForWelcomeLesson(g, lesson) {
 }
 function finishWelcomeTutorial() {
   $('#welcomeLesson').hidden = true;
+  $('#pause').classList.remove('on');
+  $('#results').classList.remove('on');
+  clearHeldInputs(G);
   if (G) cleanupGame(G);
   G = null; welcomeTutorialPending = false;
   vid.pause(); vid.defaultPlaybackRate = 1; vid.playbackRate = 1;
@@ -1093,6 +1159,7 @@ function continueWelcomeLesson() {
   const lesson = g.welcomeLessons[g.welcomeLessonIndex - 1];
   if (lesson && lesson.finish) { finishWelcomeTutorial(); return }
   $('#welcomeLesson').hidden = true;
+  clearHeldInputs(g);
   g.resuming = true;
   const sequence = ['3', '2', '1', 'GO'], el = $('#count');
   let index = 0;
@@ -1100,24 +1167,29 @@ function continueWelcomeLesson() {
     if (G !== g || !g.resuming) return;
     el.textContent = sequence[index]; el.className = ''; void el.offsetWidth;
     el.className = 'n' + (sequence[index] === 'GO' ? ' countGo' : '');
-    if (++index < sequence.length) { g.timers.push(setTimeout(step, 620)); return }
+    if (++index < sequence.length) { g.timers.push(setTimeout(step, 560)); return }
     g.timers.push(setTimeout(() => {
       if (G !== g || !g.resuming) return;
       el.textContent = ''; el.className = '';
       const resume = () => {
         if (G !== g || !g.resuming) return;
+        if (g.startLeadIn) {
+          const remaining = g.startLeadInRemaining;
+          g.resuming = false;
+          if (remaining > 0) { beginStartLeadIn(g, remaining); return }
+          g.startLeadIn = false; g.startLeadInRemaining = 0; g.t = 0; g.state = 'count';
+          startVideo(g);
+          return;
+        }
         resetVideoClock(g); g.frameNow = performance.now(); g.state = 'play'; g.resuming = false;
       };
-      if (!g.vok) { resume(); return }
+      if (!g.vok || g.startLeadIn) { resume(); return }
       vid.play().then(resume).catch(error => {
         if (G !== g || !g.resuming) return;
         console.error('Could not resume tutorial audio:', error);
-        g.resuming = false; g.state = 'pause';
-        $('#welcomeLessonCopy').textContent = 'The audio could not resume. Check your browser audio permission, then try again.';
-        $('#welcomeLessonContinue').innerHTML = 'try again <span>↻</span>';
-        $('#welcomeLesson').hidden = false;
+        g.vok = false; resume();
       });
-    }, 420));
+    }, 380));
   };
   step();
 }
@@ -1159,7 +1231,12 @@ function warmMedia(media, sources) {
     const finish = ready => {
       if (settled) return;
       settled = true; cleanup();
-      if (ready) { media.pause(); warmedStartupMedia.push(media) }
+      if (ready) media.pause();
+      if (media !== titleAudio && media !== victoryAudio) {
+        try { media.removeAttribute('src'); media.load() } catch (e) {}
+      } else if (ready && !warmedStartupMedia.includes(media)) {
+        warmedStartupMedia.push(media);
+      }
       resolve(ready);
     };
     const loadNext = () => {
@@ -1443,11 +1520,14 @@ function shufflePlay() {
 
 function cleanupGame(g) {
   clearInterval(fadeTimer); fadeTimer = null;
-  touchPointers.clear(); keyboardLanesDown.clear(); midiLanesDown.clear();
-  P.length = 0; noteViz.fill(0);
+  clearHeldInputs(g);
+  const cnt = $('#count'); if (cnt) { cnt.textContent = ''; cnt.className = '' }
+  vid.onended = null; vid.onloadedmetadata = null;
+  P.length = 0; noteViz.fill(0); vizActive = false;
   if (!g) return;
   clearTimeout(g.resumeTimer);
   if (g.cleanupStart) g.cleanupStart();
+  if (g.cleanupResults) g.cleanupResults();
   if (g.timers) { g.timers.forEach(clearTimeout); g.timers.length = 0 }
 }
 function home() { stopVictoryAudio(); cleanupGame(G); G = null; $('#practicePanel').hidden = true; vid.defaultPlaybackRate = 1; vid.playbackRate = 1; vid.classList.remove('audioOnly'); bgEl.style.transform = ''; $('#mpHud').hidden = true; mode = 'home'; B.className = 'home'; show('home'); syncMpBadge(); preview() }
@@ -2587,7 +2667,7 @@ function edResetForSong(song) {
   ed.vi = song ? varIdx(song) : 0; ed.tool = 'select'; ed.div = 4; ed.zoom = .32; ed.t = 0;
   ed.playing = false; ed.rate = 1; ed.metro = false; ed.tick = true; ed.rec = false;
   ed.recSnap = true; ed.ghost = true; ed.waveOn = true; ed.wave = null; ed.waveToken++;
-  ed.sel.clear(); ed.hist = []; ed.hi = -1; ed.dirty = false; ed.down = cfg.down;
+  ed.sel.clear(); edRecPress.clear(); ed.hist = []; ed.hi = -1; ed.dirty = false; ed.down = cfg.down;
   ed.vok = false; ed.mediaDur = 0; ed.dur = 60000; ed.est = undefined; ed.estAt = performance.now();
   ed.drag = null; ed.mx = -1; ed.my = -1; ed.clip = null; ed.mediaMode = 'keep'; ed.mediaFile = null;
   ed.pendingUrl = null; ed.mediaBlob = null; ed.saving = false; ed.seekDrag = false;
@@ -2902,6 +2982,7 @@ function skipIntro() {
 const HUD_LEAD = 2000, HUD_DELAY = 500, HUD_MIN = 2000;
 // Returns [hideFrom, showAt] windows (ms) where neither chart has a note or an active hold.
 function buildHideGaps(g) {
+  if (g.welcomeLessons) return [];
   const lead = Math.max(HUD_LEAD, APP / cfg.speed + 600);
   const all = g.other ? g.notes.concat(g.other.notes) : g.notes;
   const iv = all.map(n => [n.t, n.t + n.dur]).sort((a, b) => a[0] - b[0]);
@@ -2950,7 +3031,7 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   updateViewportMetrics();
   const vs = variants(s);
   const welcomeLessons = welcomeTutorialPending ? buildWelcomeLessons(s) : null;
-  const startLeadInMs = prac || welcomeLessons ? 0 : START_LEAD_IN_MS;
+  const startLeadInMs = prac ? 0 : welcomeLessons ? Math.max(START_LEAD_IN_MS, Math.ceil(APP / Math.max(.5, cfg.speed || 1) + 150)) : START_LEAD_IN_MS;
   const parseNotes = chart => chart.map(n => ({ idx: 0, t: n[0] * 60000 / s.bpm + (s.offset || 0), l: n[1], dur: (n[2] || 0) * 60000 / s.bpm, st: 0 })).sort((a, b) => a.t - b.t).map((n, idx) => (n.idx = idx, n));
   const notes = parseNotes(vs[vi].chart);
   let other = null;
@@ -2985,7 +3066,8 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
   welcomeTutorialPending = false;
   const g = G = {
     s, vi, notes, other, holds: [null, null, null, null], fading: [], timers: [], cleanupStart: null, startLeadIn: false, startLeadInTimer: null,
-    end: Math.max(...allNotes.map(n => n.t + n.dur)), t: 0, frameNow: 0, ni: 0, state: 'count',
+    end: allNotes.reduce((mx, n) => Math.max(mx, n.t + n.dur), 0), t: 0, frameNow: 0, ni: 0, state: 'count',
+    hbHintAlpha: cfg.touchHitbox > 0 ? 1 : 0,
     score: 0, ds: 0, combo: 0, max: 0, p: 0, o: 0, m: 0, errs: [],
     pr: [0, 0, 0, 0], fl: [0, 0, 0, 0], hd: [0, 0, 0, 0], intro: 0, red: 0, vok: true,
     welcomeLessons, welcomeLessonIndex: 0,
@@ -2994,7 +3076,7 @@ function setup(s, vi = varIdx(s), mpSetup = null, prac = null) {
     otherLabel: other ? (other.remote ? `${other.name.toUpperCase()} · ${other.varName.toUpperCase()}` : `AUTO · ${other.name.toUpperCase()}`) : ''
   };
   updateMpHud();
-  g.skipTo = introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
+  g.skipTo = welcomeLessons ? 0 : introSkipTarget(s, vs); g.skipped = false; skipBtn().hidden = true; pickBg();
   g.practice = mpSetup ? null : prac; g.auto = false; g.rate = 1; g.scrollMul = 1; $('#practicePanel').hidden = !g.practice; if (g.practice) initPractice(g);
   g.gaps = buildHideGaps(g); g.gi = 0; g.hudOff = false; $game.classList.remove('hudOff');
   P.length = 0; vid.loop = false;
@@ -3196,8 +3278,7 @@ function miss(n, y, reason = '') {
   judge('MISS', '#ff4a1c', '#ff4a1c', reason); bumpCombo();
 }
 function press(l, evTime = 0) {
-  if (G && G.auto) return;
-  if (G.state !== 'play' || G.startLeadIn) return;
+  if (!G || G.auto || G.state !== 'play' || G.startLeadIn) return;
   G.pr[l] = 1;
   pulseNoteViz(l, .38);
   if (G.other && G.other.remote) mpSend({ type: 'mp_key', l, down: true });
@@ -3229,6 +3310,13 @@ function tint(hex, k) {
   const n = parseInt(hex.slice(1), 16), m = v => Math.round(v + (255 - v) * k);
   return tintCache[key] = 'rgb(' + m(n >> 16 & 255) + ',' + m(n >> 8 & 255) + ',' + m(n & 255) + ')';
 }
+function clearCanvasCache(map) {
+  for (const v of map.values()) {
+    const list = v instanceof HTMLCanvasElement ? [v] : Array.isArray(v.canvases) ? v.canvases : [...(v.idle || []), ...(v.active || [])];
+    for (const cv of list) if (cv) { cv.width = 0; cv.height = 0 }
+  }
+  map.clear();
+}
 const glowSpriteCache = new Map();
 function getGlowSprite(col) {
   let sp = glowSpriteCache.get(col);
@@ -3242,7 +3330,7 @@ function getGlowSprite(col) {
   g.addColorStop(1, 'rgba(0,0,0,0)');
   gx.fillStyle = g;
   gx.fillRect(0, 0, size, size);
-  if (glowSpriteCache.size > 32) glowSpriteCache.clear();
+  if (glowSpriteCache.size > 32) clearCanvasCache(glowSpriteCache);
   glowSpriteCache.set(col, sp);
   return sp;
 }
@@ -3496,7 +3584,7 @@ function getNoteSprites(rr, isAuto, pal, lw = rr / .3, dpr = viewDpr) {
     return oc;
   });
   entry = { canvases, size, half: pad };
-  if (noteSpriteCache.size > 16) noteSpriteCache.clear();
+  if (noteSpriteCache.size > 16) clearCanvasCache(noteSpriteCache);
   noteSpriteCache.set(key, entry);
   return entry;
 }
@@ -3540,7 +3628,7 @@ function getReceptorSprites(rr, isAuto, pal, lw, dpr, noteAlpha, laneLabels) {
     return oc;
   });
   entry = { idle: make(false), active: make(true), size, half: pad };
-  if (recSpriteCache.size > 16) recSpriteCache.clear();
+  if (recSpriteCache.size > 16) clearCanvasCache(recSpriteCache);
   recSpriteCache.set(key, entry);
   return entry;
 }
@@ -3965,6 +4053,7 @@ function drawGame(now) {
   const shaking = shake > .05;
   if (shaking) { c.save(); c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake) }
   else shake = 0;
+  if (cfg.touchHitbox > 0 && G && mode === 'game') drawTouchHitboxHint(c, w, h, e, s);
   if (G.other && G.other.lw > 0) {
     const isRemote = !!G.other.remote;
     drawBoard(c, {
@@ -4036,6 +4125,12 @@ function drawGame(now) {
 /* ---------- finish / results ---------- */
 function finish() {
   if (G.state === 'end') return; const g = G; g.state = 'end'; $('#practicePanel').hidden = true; g.notes.forEach(n => { if (!n.st) { n.st = -1; g.m++ } });
+  if (g.welcomeLessons) {
+    clearInterval(fadeTimer);
+    fadeTimer = setInterval(() => { vid.volume = Math.max(0, vid.volume - .06); if (!vid.volume) { vid.pause(); clearInterval(fadeTimer); fadeTimer = null } }, 50);
+    g.timers.push(setTimeout(() => { if (G === g) finishWelcomeTutorial() }, 550));
+    return;
+  }
   if (g.other && g.other.remote) {
     const tot = g.p + g.o + g.m, acc = tot ? (g.p + g.o * .5) / tot : 1;
     const rank = acc >= .95 ? 'S' : acc >= .88 ? 'A' : acc >= .75 ? 'B' : acc >= .6 ? 'C' : 'D';
@@ -4136,6 +4231,14 @@ function victorySequence(g, rank, rc) {
   measure(); render(P0);
   const onResize = () => { if (!cv.isConnected) { removeEventListener('resize', onResize); return } w = innerWidth; measure(); if (!V.landed) render(V.p) };
   addEventListener('resize', onResize);
+  g.cleanupResults = () => {
+    removeEventListener('resize', onResize);
+    root.onpointerdown = null;
+    parts.length = 0;
+    cv.width = 0; cv.height = 0;
+    cv.remove(); stage.remove();
+    if (g.cleanupResults) g.cleanupResults = null;
+  };
 
   const at = (ms, fn) => { const id = setTimeout(() => { if (G === g) fn() }, ms); g.timers.push(id) };
   const add = p => { if (parts.length < 1100) parts.push(p) };
@@ -4359,6 +4462,7 @@ function results() {
     ['score', g.score, rc]
   ];
   const isMp = !!(g.other && g.other.remote);
+  if (g.cleanupResults) g.cleanupResults();
   $('#results').style.setProperty('--rc', rc);
   $('#results').innerHTML = `<div class="rwrap"><div class="rkWrap"><div class="rkAura"></div><div class="rk" style="color:${rc};text-shadow:0 0 80px ${rc}77">${rank}</div><span class="rkSub" style="color:${rc}">${rankTitle}</span></div><div class="rs">
   <p class="rArtist">${g.s.artist}${varLabel(g.s, g.vi)}</p>
@@ -4455,6 +4559,7 @@ $('#restart').onclick = () => {
 };
 $('#quit').onclick = () => {
   if (G && G.other && G.other.remote) mpSend({ type: 'mp_quit' });
+  if (G && G.welcomeLessons) { wipe(() => finishWelcomeTutorial()); return }
   if (edTest) { wipe(() => edReturnFromTest()); return }
   wipe(() => { $('#pause').classList.remove('on'); home() });
 };
@@ -4560,15 +4665,60 @@ function syncLaneHeld(lane, evTime = 0) {
     endHold(lane, evTime);
   }
 }
+function touchHitboxBounds(w = viewW) {
+  const t = cfg.touchHitbox;
+  const b0 = L.x0 || 0, b1 = b0 + (L.lw || 0) * 4;
+  if (!(t > 0) || !(L.lw > 0)) return { x0: b0, x1: b1, w: b1 - b0, lw: L.lw || 0 };
+  const x0 = b0 * (1 - t);
+  const x1 = b1 + (w - b1) * t;
+  const hw = x1 - x0;
+  return { x0, x1, w: hw, lw: hw / 4 };
+}
+function drawTouchHitboxHint(c, w, h, e, s) {
+  if (!G) return;
+  if (G.labelsHidden) G.hbHintAlpha = Math.max(0, (G.hbHintAlpha || 0) - s * 2.8);
+  else if (G.hbHintAlpha === undefined || G.hbHintAlpha < 1) G.hbHintAlpha = Math.min(1, (G.hbHintAlpha || 0) + s * 3.5);
+  const a = (G.hbHintAlpha || 0) * e;
+  if (a <= .005) return;
+  const hb = touchHitboxBounds(w);
+  c.save();
+  const labels = lastInputMode === 'midi' ? laneLabelsMidi : laneLabelsKey;
+  for (let l = 0; l < 4; l++) {
+    const lx0 = hb.x0 + l * hb.lw;
+    c.globalAlpha = a * .055;
+    c.fillStyle = C[l];
+    c.fillRect(lx0, 0, hb.lw, h);
+    c.globalAlpha = a * .5;
+    c.fillStyle = C[l];
+    c.font = '500 10px "DM Mono",monospace';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    const ly = cfg.down ? Math.max(46, Math.min(h * .28, L.ry - 110)) : Math.min(h - 46, Math.max(h * .72, L.ry + 110));
+    c.fillText(`TOUCH ${labels[l]}`, lx0 + hb.lw / 2, ly);
+  }
+  c.setLineDash([7, 7]);
+  c.lineWidth = 1.5;
+  for (let i = 0; i <= 4; i++) {
+    const x = hb.x0 + i * hb.lw;
+    c.globalAlpha = a * (i === 0 || i === 4 ? .55 : .38);
+    c.strokeStyle = i === 0 || i === 4 ? '#efe4d0' : C[Math.min(3, i)];
+    c.beginPath();
+    c.moveTo(x, 0); c.lineTo(x, h);
+    c.stroke();
+  }
+  c.setLineDash([]);
+  c.restore();
+}
 function pointerLane(e) {
   const gameX = e.clientX - gameRectLeft;
-  const rel = (gameX - L.x0) / (L.lw * 4);
+  const hb = touchHitboxBounds(W || viewW);
+  const rel = hb.w > 0 ? (gameX - hb.x0) / hb.w : -1;
   if (!(rel >= 0 && rel < 1)) return -1;
   return Math.min(3, Math.floor(rel * 4));
 }
 $game.addEventListener('pointerdown', e => {
   if (mode !== 'game' || !G || G.state !== 'play') return;
-  if (G.other && G.other.lw > 0) {
+  if (!(cfg.touchHitbox > 0) && G.other && G.other.lw > 0) {
     const gameX = e.clientX - gameRectLeft;
     if (gameX >= G.other.x0 && gameX <= G.other.x0 + G.other.lw * 4) return;
   }
@@ -4622,20 +4772,31 @@ const connectedMidiInputs = new Map();
 function isFullscreen() {
   return !!(document.fullscreenElement || document.webkitFullscreenElement);
 }
+let autoFsTried = false, autoFsManualExit = false;
 function syncFullscreenUI() {
   updateViewportMetrics();
   const on = isFullscreen();
-  const btns = [$('#fsBtn'), $('#fsTitleBtn')], setBtn = $('#fsSetBtn');
+  const btns = [$('#fsBtn'), $('#fsTitleBtn')], setBtn = $('#fsSetBtn'), autoBtn = $('#autoFs');
   for (const btn of btns) if (btn) { btn.textContent = on ? 'exit fullscreen' : 'fullscreen'; btn.classList.toggle('on', on); }
   if (setBtn) setBtn.textContent = on ? 'exit fullscreen' : 'enter fullscreen';
+  if (autoBtn) autoBtn.textContent = cfg.autoFs ? 'on' : 'off';
+}
+async function enterFullscreen() {
+  if (isFullscreen()) return;
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) return;
+  try { await req.call(el) } catch (e) {} finally { syncFullscreenUI() }
 }
 async function toggleFullscreen() {
   try {
     if (!isFullscreen()) {
+      autoFsManualExit = false;
       const el = document.documentElement;
       const req = el.requestFullscreen || el.webkitRequestFullscreen;
       if (req) await req.call(el);
     } else {
+      autoFsManualExit = true;
       const exit = document.exitFullscreen || document.webkitExitFullscreen;
       if (exit) await exit.call(document);
     }
@@ -4645,6 +4806,15 @@ async function toggleFullscreen() {
     syncFullscreenUI();
   }
 }
+function tryAutoFullscreen(e) {
+  if (!cfg.autoFs || autoFsTried || autoFsManualExit || isFullscreen()) return;
+  if (e && e.target && e.target.closest && e.target.closest('#fsBtn, #fsTitleBtn, #fsSetBtn, #autoFs, input, textarea, select')) return;
+  if (e && e.type === 'keydown' && e.key === 'Escape') return;
+  autoFsTried = true;
+  enterFullscreen();
+}
+addEventListener('pointerdown', tryAutoFullscreen, { capture: true });
+addEventListener('keydown', tryAutoFullscreen, { capture: true });
 $('#fsBtn').onclick = toggleFullscreen;
 $('#fsTitleBtn').onclick = toggleFullscreen;
 $('#fsSetBtn').onclick = toggleFullscreen;
@@ -4876,6 +5046,7 @@ async function bgRemove(id) {
   if (wasCurrent) {
     bgCur = null; bgShown = ''; hideHomeBg();
   }
+  if (wasCurrent) { bgVideoEl.pause(); bgVideoEl.removeAttribute('src'); bgVideoEl.load() }
   URL.revokeObjectURL(removedUrl); bgMedia.splice(i, 1);
   if (wasCurrent && mode === 'game' && G && isAudioOnly(G.s)) { pickBg(); showBgMedia() }
   try { await bgTx('readwrite', st => st.delete(id)) } catch (error) {
@@ -5026,6 +5197,7 @@ function openNoteCustom() {
 }
 function closeNoteCustom() {
   $('#noteCustomModal').classList.remove('on');
+  PV.length = 0; pvBeat = -1;
   save();
 }
 const PV = []; let pvBeat = -1;
@@ -5086,13 +5258,20 @@ function drawNotePreview(now) {
   }
   c.globalAlpha = 1;
 }
-$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; $('#fpsCap').value = cfg.fpsCap; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
+function syncTouchHitboxUI() {
+  const el = $('#touchHitbox'), lbl = $('#touchHitboxV');
+  if (el) el.value = cfg.touchHitbox;
+  if (lbl) lbl.textContent = cfg.touchHitbox <= 0 ? 'strumline only (0%)' : cfg.touchHitbox >= 1 ? 'full screen (100%)' : `${Math.round(cfg.touchHitbox * 100)}%`;
+}
+$('#openSet').onclick = () => { $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; syncTouchHitboxUI(); $('#vol').value = cfg.vol; $('#dim').value = cfg.dim; syncOffsetUI(); $('#speed').value = cfg.speed; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×`; $('#fpsCap').value = cfg.fpsCap; syncNoteCustomUI(); syncFullscreenUI(); updateMidiStatus(); drawKeys(); $('#settings').classList.add('on') };
 const closeSet = () => { $('#settings').classList.remove('on'); save() }; $('#closeSet').onclick = closeSet;
 $('#scrollDir').onclick = () => { cfg.down = !cfg.down; $('#scrollDir').textContent = cfg.down ? 'downscroll' : 'upscroll'; save() };
 $('#mpLayout').onclick = () => { cfg.mpFocus = !cfg.mpFocus; $('#mpLayout').textContent = cfg.mpFocus ? 'middle-scroll priority' : 'side-by-side'; save() };
 $('#otherVar').onclick = () => { cfg.otherVar = OTHER_VAR_MODES[(OTHER_VAR_MODES.indexOf(cfg.otherVar) + 1) % OTHER_VAR_MODES.length]; $('#otherVar').textContent = otherVarLabel(cfg.otherVar); save() };
 $('#hitSfx').onclick = () => { cfg.hitSfx = !cfg.hitSfx; $('#hitSfx').textContent = cfg.hitSfx ? 'on' : 'off'; save() };
 $('#haptics').onclick = () => { cfg.haptics = !cfg.haptics; $('#haptics').textContent = cfg.haptics ? 'on' : 'off'; save() };
+$('#touchHitbox').oninput = e => { cfg.touchHitbox = Math.max(0, Math.min(1, +e.target.value || 0)); syncTouchHitboxUI(); save() };
+$('#autoFs').onclick = () => { cfg.autoFs = !cfg.autoFs; if (cfg.autoFs) { autoFsManualExit = false; enterFullscreen() } syncFullscreenUI(); save() };
 $('#perfectSplash').onclick = () => { cfg.perfectSplash = !cfg.perfectSplash; syncNoteCustomUI(); save() };
 $('#splashIntensity').oninput = e => { cfg.splashIntensity = +e.target.value; syncNoteCustomUI(); save() };
 $('#vol').oninput = e => { cfg.vol = +e.target.value; vid.muted = false; vid.volume = cfg.vol * .55 };
@@ -5103,10 +5282,10 @@ $('#ncLaneAlpha').oninput = e => setLaneAlpha(e.target.value);
 $('#openNoteCustom').onclick = openNoteCustom;
 $('#laneWidth').oninput = e => { cfg.laneWidth = +e.target.value; syncNoteCustomUI(); save() };
 $('#closeNoteCustom').onclick = closeNoteCustom;
-$('#noteScale').oninput = e => { cfg.noteScale = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
-$('#noteGlow').oninput = e => { cfg.noteGlow = +e.target.value; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
+$('#noteScale').oninput = e => { cfg.noteScale = +e.target.value; clearCanvasCache(noteSpriteCache); syncNoteCustomUI(); save() };
+$('#noteGlow').oninput = e => { cfg.noteGlow = +e.target.value; clearCanvasCache(noteSpriteCache); syncNoteCustomUI(); save() };
 $('#holdStyleBtn').onclick = () => { cfg.holdStyle = HOLD_STYLES[(HOLD_STYLES.indexOf(cfg.holdStyle) + 1) % HOLD_STYLES.length]; syncNoteCustomUI(); save() };
-$('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = .6; noteSpriteCache.clear(); syncNoteCustomUI(); save() };
+$('#resetNoteCustom').onclick = () => { cfg.noteStyle = 'geo'; cfg.laneWidth = 1; cfg.noteScale = 1; cfg.noteGlow = 1; cfg.holdStyle = 'solid'; cfg.laneAlpha = .62; cfg.perfectSplash = true; cfg.splashIntensity = .6; clearCanvasCache(noteSpriteCache); syncNoteCustomUI(); save() };
 $('#off').oninput = e => { cfg.off = +e.target.value; syncOffsetUI() };
 $('#speed').oninput = e => { cfg.speed = +e.target.value; $('#speedv').textContent = `${cfg.speed.toFixed(2)}×` };
 $('#fpsCap').onchange = e => { cfg.fpsCap = +e.target.value; save() };
@@ -5389,8 +5568,18 @@ addEventListener('keyup', e => {
 
 /* ---------- main loop ---------- */
 let last = performance.now(), lastRender = 0, nextRenderAt = 0;
+function releaseAllStuckInputs() {
+  const had = [];
+  if (G && G.hd) for (let l = 0; l < 4; l++) if (G.hd[l]) had.push(l);
+  clearHeldInputs(G);
+  if (G && G.other && G.other.remote) for (const l of had) mpSend({ type: 'mp_key', l, down: false });
+  edRecPress.clear();
+}
+addEventListener('blur', releaseAllStuckInputs);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) {
+  if (document.hidden) {
+    releaseAllStuckInputs();
+  } else {
     last = performance.now();
     lastRender = 0;
     nextRenderAt = 0;

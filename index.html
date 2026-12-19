@@ -35,7 +35,7 @@
   <main class="welcomeShell">
     <header class="welcomeHeader">
       <span><i></i> RITM <b>///</b> FIRST SESSION</span>
-      <span id="welcomeProgress">01 / 08</span>
+      <span id="welcomeProgress">01 / 09</span>
     </header>
     <div class="welcomeProgress"><span id="welcomeProgressBar"></span></div>
     <div class="welcomePages">
@@ -464,6 +464,8 @@
   <button id="calibrateOffset">calibrate offset</button>
   <p class="lbl">scroll speed <span id="speedv"></span></p><input id="speed" type="range" min=".5" max="3" step=".05">
   <p class="settingHelp">Change how quickly notes travel.</p>
+  <p class="lbl">touch hitbox <span id="touchHitboxV">strumline only (0%)</span></p><input id="touchHitbox" type="range" min="0" max="1" step=".05">
+  <p class="settingHelp">Expand touch lane width from the strumline (0%) to the full screen (100%) for tablets and wide touch screens. Faint guide lines show at the start of each song.</p>
   <p class="lbl">note haptics</p><button id="haptics">on</button>
   <p class="settingHelp">Vibrate on note hits, with a much shorter pulse when starting a hold note. Requires device and browser vibration support.</p>
   <p class="lbl">scroll direction</p><button id="scrollDir">downscroll</button>
@@ -487,6 +489,8 @@
     <option value="144">144 FPS</option>
   </select>
   <p class="settingHelp">Sets the maximum animation frame rate. The actual rate cannot exceed your display or browser’s refresh rate.</p>
+  <p class="lbl">auto fullscreen</p><button id="autoFs">on</button>
+  <p class="settingHelp">Automatically enter fullscreen on your first interaction (browser policy requires a tap or key press).</p>
   <p class="lbl">display</p><button id="fsSetBtn">enter fullscreen</button>
   <p class="settingHelp">Use fullscreen to give the game more screen space.</p>
   <button id="closeSet">done</button>
