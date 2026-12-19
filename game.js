@@ -3235,8 +3235,11 @@ function hit(n, e, playerInput = true) {
   bgKick(n.l);
   const ni = n.idx, q = Math.abs(e) <= PW ? 2 : 1;
   if (n.dur) {
-    n.st = 1; n.hq = q; G.holds[n.l] = n; G.fl[n.l] = 1; pulseV = .45;
-    pulseNoteViz(n.l, .85);
+    n.st = 1; n.hq = q; G.holds[n.l] = n; G.fl[n.l] = 1; pulseV = .7;
+    if (!G.holdRing) G.holdRing = [0, 0, 0, 0];
+    G.holdRing[n.l] = .09;
+    pulseNoteViz(n.l, .9);
+    holdStartBurst(n.l, q);
     if (G.other && G.other.remote) mpSend({ type: 'mp_hit', ni, l: n.l, q: 1, hold: true });
     return;
   }
@@ -3349,7 +3352,6 @@ function perfectSplash(l, scale, o) {
     const a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.9, sp = (180 + Math.random() * 1000) * scale;
     push({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .35 + Math.random() * .55, col: Math.random() < .3 ? '#fff' : col, s: 1 + Math.random() * 3 });
   }
-  push({ k: 1, x, y, l: 0, m: .45, col, r: R * .3, R: R * 2.2, w: 7 });
   push({ k: 3, x, y, l: 0, m: .3, col, R: R * 2.6 });
   push({ k: 2, x, y, l: 0, m: .55, col, R: R * 2.6, rot: Math.random() * 6 });
   push({ k: 3, x, y, l: 0, m: .16, col: '#fff', R: R * 1.1 });
@@ -3399,6 +3401,60 @@ function drawFx(c, p, q, s, run, defDrag, defGrav) {
     const h = p.R * Math.sin(Math.PI * Math.pow(Math.min(1, q), .6)), w = p.w * (1 - q * .5);
     c.globalAlpha = (1 - q) * .6; c.fillStyle = p.col;
     c.beginPath(); c.moveTo(p.x - w, p.y); c.quadraticCurveTo(p.x - w * .3, p.y + p.sd * h * .6, p.x, p.y + p.sd * h); c.quadraticCurveTo(p.x + w * .3, p.y + p.sd * h * .6, p.x + w, p.y); c.closePath(); c.fill();
+  }
+}
+function holdStartBurst(l, q) {
+  if (!(L.lw > 0)) return;
+  const x = lx(l), y = L.ry, col = C[l], R = L.lw, sc = q === 2 ? 1 : .74;
+  const dir = L.dir || -1, baseA = dir < 0 ? -Math.PI / 2 : Math.PI / 2;
+  const n = Math.round((q === 2 ? 18 : 10) * (isCoarse ? .65 : 1));
+  for (let i = 0; i < n; i++) {
+    const a = baseA + (Math.random() - .5) * Math.PI * 1.45, sp = (140 + Math.random() * 380) * sc;
+    pushP({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .22 + Math.random() * .26, col: Math.random() < .35 ? '#fff' : col, s: 1.4 + Math.random() * 2.2 });
+  }
+  pushP({ k: 8, x, y, l: 0, m: .34, col, r: R * .18, R: R * .95 * sc, sq: .42, w: 4.5 });
+  pushP({ k: 3, x, y, l: 0, m: .22, col: '#fff', R: R * .62 * sc });
+  pushP({ k: 3, x, y, l: 0, m: .28, col, R: R * 1.15 * sc });
+}
+function holdVfx(l, s, x = lx(l), y = L.ry, R = L.lw, pal = C, isAuto = false, dir = L.dir || -1) {
+  if (!(R > 0) || !(s > 0)) return;
+  const col = pal[l], mult = (isAuto ? .42 : 1) * (isCoarse ? .65 : 1), scR = R / 92;
+  const baseA = dir < 0 ? -Math.PI / 2 : Math.PI / 2;
+  const sparkRate = 58 * mult;
+  const sn = Math.floor(sparkRate * s) + (Math.random() < (sparkRate * s) % 1 ? 1 : 0);
+  const spread = isAuto ? .9 : 1.18;
+  for (let i = 0; i < sn; i++) {
+    const a = baseA + (Math.random() - .5) * Math.PI * spread;
+    const sp = (115 + Math.random() * 290) * scR;
+    pushP({
+      k: 0, x: x + (Math.random() - .5) * R * .26, y,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      l: 0, m: .16 + Math.random() * .2,
+      col: Math.random() < .32 ? '#fff' : col,
+      s: isAuto ? 1.1 + Math.random() * 1.1 : 1.3 + Math.random() * 1.9,
+      g: dir < 0 ? 320 : -320, dr: .08
+    });
+  }
+  if (Math.random() < 18 * mult * s) {
+    pushP({
+      k: 6, x: x + (Math.random() - .5) * R * .34, y,
+      vx: (Math.random() - .5) * R * 1.4,
+      vy: dir * (90 + Math.random() * 150) * scR,
+      l: 0, m: .26 + Math.random() * .26,
+      col: Math.random() < .38 ? '#fff' : col,
+      s: 1.5 + Math.random() * 2.1, g: 0, dr: .25
+    });
+  }
+  if (Math.random() < (isAuto ? 5 : 13) * mult * s) {
+    pushP({
+      k: 7, x: x + (Math.random() - .5) * R * .48, y: y + (Math.random() - .5) * 14,
+      vx: (Math.random() - .5) * R * 1.7,
+      vy: -dir * (40 + Math.random() * 120) * scR,
+      l: 0, m: .24 + Math.random() * .22,
+      col: Math.random() < .5 ? '#fff' : col,
+      R: Math.max(4, R * (.09 + Math.random() * .09)),
+      rot: Math.random() * 6.28, spin: (Math.random() - .5) * 8, g: 0, dr: .2
+    });
   }
 }
 function burst(l, q) {
@@ -3806,8 +3862,51 @@ function drawBoard(c, { x0, lw, ry, dir, D, notes, ni, holds, fading, nowT, pr, 
 
   for (let l = 0; l < 4; l++) {
     const n = holds[l]; if (!n) continue;
-    const x = x0 + (l + .5) * lw, tailY = ry + dir * Math.max(0, n.t + n.dur - tj) / approach * D;
-    drawHoldBody(c, x, ry, tailY, holdBaseW, palette[l], .78 * e * noteAlpha, h);
+    const x = x0 + (l + .5) * lw, col = palette[l], tailY = ry + dir * Math.max(0, n.t + n.dur - tj) / approach * D;
+    const pulse = .5 + .5 * Math.sin(nowT * .028 + l * 1.4);
+    const pulseW = holdBaseW * (1 + .09 * Math.sin(nowT * .028 + l * 1.4));
+    const glowAmt = Math.min(1.5, cfg.noteGlow), fxAlpha = e * noteAlpha * (isAuto ? .55 : 1);
+    if (glowAmt > 0) drawHoldBody(c, x, ry, tailY, pulseW * 1.48, col, .24 * fxAlpha * Math.min(1.2, glowAmt), h);
+    drawHoldBody(c, x, ry, tailY, pulseW, col, .8 * e * noteAlpha, h);
+    drawHoldBody(c, x, ry, tailY, pulseW * (cfg.holdStyle === 'striped' ? .84 : .38), '#fff', (.34 + .18 * pulse) * fxAlpha, h);
+    const len = Math.abs(tailY - ry);
+    if (len > 10) {
+      const spacing = Math.max(24, pulseW * 1.12), phase = ((nowT * .34) % spacing + spacing) % spacing;
+      const chevH = Math.max(5, pulseW * .24);
+      c.strokeStyle = '#fff'; c.lineCap = 'round'; c.lineJoin = 'round';
+      c.lineWidth = Math.max(1.4, (isAuto ? 1.5 : 2.3));
+      for (let d = spacing - phase; d < len - 6; d += spacing) {
+        const cy = ry + dir * d;
+        if (cy < -20 || cy > h + 20) continue;
+        const frac = d / len;
+        const halfW = cfg.holdStyle === 'taper' ? pulseW * (.5 - .34 * frac) : pulseW * .42;
+        const tailFade = Math.min(1, (len - d) / 28);
+        const headBoost = 1 - Math.min(1, d / 110);
+        c.globalAlpha = (.26 + .48 * headBoost) * tailFade * fxAlpha;
+        c.beginPath();
+        c.moveTo(x - halfW, cy + dir * chevH);
+        c.lineTo(x, cy - dir * chevH);
+        c.lineTo(x + halfW, cy + dir * chevH);
+        c.stroke();
+      }
+    }
+    if (glowAmt > 0) {
+      const gR = lw * (.58 + .14 * pulse) * (isAuto ? .85 : 1);
+      c.globalAlpha = (.52 + .22 * pulse) * fxAlpha * Math.min(1.2, glowAmt);
+      c.drawImage(getGlowSprite(col), x - gR, ry - gR, gR * 2, gR * 2);
+      const wR = lw * (.28 + .08 * pulse) * (isAuto ? .85 : 1);
+      c.globalAlpha = (.56 + .24 * pulse) * fxAlpha;
+      c.drawImage(getGlowSprite('#fff'), x - wR, ry - wR, wR * 2, wR * 2);
+    }
+    const fR = Math.max(8, lw * (.26 + .09 * pulse)) * (isAuto ? .8 : 1);
+    c.save(); c.translate(x, ry); c.rotate(nowT * .004 + l);
+    c.globalAlpha = (.6 + .3 * pulse) * fxAlpha; c.fillStyle = '#fff';
+    c.beginPath();
+    c.moveTo(0, -fR); c.quadraticCurveTo(fR * .14, -fR * .14, fR, 0);
+    c.quadraticCurveTo(fR * .14, fR * .14, 0, fR);
+    c.quadraticCurveTo(-fR * .14, fR * .14, -fR, 0);
+    c.quadraticCurveTo(-fR * .14, -fR * .14, 0, -fR);
+    c.fill(); c.restore();
   }
 
   c.globalCompositeOperation = 'source-over';
@@ -3969,6 +4068,21 @@ function drawGame(now) {
     for (let l = 0; l < 4; l++) if (G.holds[l]) {
       pulseNoteViz(l, .52);
       if (G.t - audioOffsetMs() >= G.holds[l].t + G.holds[l].dur) endHold(l, now);
+      else {
+        G.pr[l] = Math.max(G.pr[l], .74 + Math.sin(now * .03 + l) * .08);
+        G.fl[l] = Math.max(G.fl[l], .58 + Math.sin(now * .022 + l) * .12);
+        if (L.lw > 0) {
+          const hx = L.x0 + (l + .5) * L.lw;
+          holdVfx(l, s, hx, L.ry, L.lw, C, false, L.dir);
+          if (!G.holdRing) G.holdRing = [0, 0, 0, 0];
+          G.holdRing[l] -= s;
+          if (G.holdRing[l] <= 0) {
+            G.holdRing[l] = .11;
+            pushP({ k: 8, x: hx, y: L.ry, l: 0, m: .28, col: C[l], r: L.lw * .14, R: L.lw * .82, sq: .42, w: 3.2 });
+            pushP({ k: 3, x: hx, y: L.ry, l: 0, m: .16, col: '#fff', R: L.lw * .46 });
+          }
+        }
+      }
     }
   }
   if (G.state === 'play' && G.welcomeLessons && G.welcomeLessonIndex < G.welcomeLessons.length) {
@@ -3998,7 +4112,9 @@ function drawGame(now) {
           if (o.heldKey && o.heldKey[l]) o.pr[l] = Math.max(o.pr[l], .7);
           const hn = o.holds[l];
           if (!hn) continue;
-          o.pr[l] = Math.max(o.pr[l], .6); o.fl[l] = Math.max(o.fl[l], .4);
+          o.pr[l] = Math.max(o.pr[l], .68 + Math.sin(now * .028 + l) * .06);
+          o.fl[l] = Math.max(o.fl[l], .48 + Math.sin(now * .02 + l) * .08);
+          if (o.lw > 0 && !o.focused) holdVfx(l, s, o.x0 + (l + .5) * o.lw, L.ry, o.lw, C, true, L.dir);
           if (tj >= hn.t + hn.dur + 220) { hn.st = 2; o.holds[l] = null }
         }
       } else {
@@ -4012,10 +4128,12 @@ function drawGame(now) {
         for (let l = 0; l < 4; l++) {
           const hn = o.holds[l];
           if (!hn) continue;
-          o.pr[l] = Math.max(o.pr[l], .6); o.fl[l] = Math.max(o.fl[l], .4);
+          o.pr[l] = Math.max(o.pr[l], .64); o.fl[l] = Math.max(o.fl[l], .44);
           if (tj >= hn.t + hn.dur) {
             hn.st = 2; o.holds[l] = null; o.fl[l] = .85;
             if (o.lw > 0) autoBurst(o.x0 + (l + .5) * o.lw, L.ry, l, o.lw, C_OTHER);
+          } else if (o.lw > 0) {
+            holdVfx(l, s, o.x0 + (l + .5) * o.lw, L.ry, o.lw, C_OTHER, true, L.dir);
           }
         }
       }
