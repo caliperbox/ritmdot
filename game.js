@@ -3341,11 +3341,18 @@ function stepP(p, s, defDrag = Math.pow(.02, s), defGrav = 520 * s) {
   p.x += p.vx * s; p.y += p.vy * s;
 }
 /* OLD_SPLASH */
-// Perfect-hit splash uses radial spokes; "scale" (splash range) changes their size and reach.
+// Classic perfect-hit splash. Particle count is fixed; "scale" (splash range) only changes size and reach.
 function perfectSplash(l, scale, o) {
   const push = o ? o.push : pushP, x = o ? o.x : lx(l), y = o ? o.y : L.ry, base = o ? o.lw : L.lw;
-  const col = C[l], R = base * scale;
+  const col = C[l], n = Math.round(52 * (isCoarse ? .62 : 1)), R = base * scale;
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + (Math.random() - .5) * Math.PI * 1.9, sp = (180 + Math.random() * 1000) * scale;
+    push({ k: 0, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, l: 0, m: .35 + Math.random() * .55, col: Math.random() < .3 ? '#fff' : col, s: 1 + Math.random() * 3 });
+  }
+  push({ k: 1, x, y, l: 0, m: .45, col, r: R * .3, R: R * 2.2, w: 7 });
+  push({ k: 3, x, y, l: 0, m: .3, col, R: R * 2.6 });
   push({ k: 2, x, y, l: 0, m: .55, col, R: R * 2.6, rot: Math.random() * 6 });
+  push({ k: 3, x, y, l: 0, m: .16, col: '#fff', R: R * 1.1 });
 }
 function drawFx(c, p, q, s, run, defDrag, defGrav) {
   const k = p.k;
